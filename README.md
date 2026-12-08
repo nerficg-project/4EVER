@@ -44,6 +44,14 @@ Requirements: an NVIDIA GPU, Linux (preferred) or Windows, a recent CUDA SDK ([C
    python ./scripts/install.py -m FasterHTGS4D
    ```
 
+__Tips for Windows:__ CUDA 12.8 requires a specific compiler version; we used 19.44.35228 (VS 2022). If you still get `fatal error C1189: #error:  -- unsupported Microsoft Visual Studio version!` after installing it, set up its environment in PowerShell before installing the method:
+
+```powershell
+cmd /c '"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && set' | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] } }
+
+$env:DISTUTILS_USE_SDK = "1"
+```
+
 
 ## Data
 
