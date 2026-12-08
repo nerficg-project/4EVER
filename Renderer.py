@@ -203,5 +203,8 @@ class FasterHTGSRenderer(BaseRenderer):
                 'depth': apply_color_map(color_map='SPECTRAL', image=outputs['depth'], mask=outputs['alpha']),
             }
         if 'confidence' in outputs:
-            outputs_color['confidence'] = apply_color_map(color_map='SPECTRAL', image=outputs['confidence'], mask=outputs['alpha'])
+            # octaves around the median, red = low confidence
+            level = torch.nanmedian(outputs['confidence'].masked_fill(outputs['alpha'] <= 0.99, torch.nan)).nan_to_num(1.0)
+            octaves = torch.log2(outputs['confidence'].clamp_min(1e-6)) - torch.log2(level.clamp_min(1e-6))
+            outputs_color['confidence'] = apply_color_map(color_map='RDBU', image=octaves, min_max=(-3.0, 3.0), mask=outputs['alpha'], interpolate=True)
         return outputs_color
