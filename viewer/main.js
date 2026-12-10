@@ -5,6 +5,7 @@ import {
     buildMlpLayers, referenceCaptureColor, halfToFloat,
     ppispHomography, unboundedRadiance,
 } from "./utils.js";
+import { isStream, decodeStream } from "./stream.js";
 
 // Three.js viewer for .4ever exports of dynamic scenes made of 4D Gaussians or
 // 4D ellipsoids; the file's primitive picks the render and slice shaders
@@ -158,7 +159,7 @@ async function main() {
         librariesReady ??= loadRenderingLibraries(); // in parallel with the model download
         const label = source.name ?? source.url;
         // gallery name (with the variant label), or the file's basename for direct ?model= links
-        sceneName = source.name ?? source.url.split(/[?#]/)[0].split("/").pop().replace(/\.4ever$/, "");
+        sceneName = source.name ?? source.url.split(/[?#]/)[0].split("/").pop().replace(/\.4ev(er|s)$/, "");
         loading.hidden = false;
         progressFill.style.width = "0%";
         const onProgress = (frac) => {
@@ -167,7 +168,13 @@ async function main() {
             progressLabel.innerText = `${label} — ${pct}%`;
         };
         try {
-            const buffer = await readUrlWithProgress(source.url, onProgress);
+            let buffer = await readUrlWithProgress(source.url, onProgress);
+            if (isStream(buffer)) { // a compressed .4evs file: rebuild the .4ever bytes first
+                buffer = await decodeStream(buffer, (frac) => {
+                    progressFill.style.width = Math.round(frac * 100) + "%";
+                    progressLabel.innerText = `${label} — decoding ${Math.round(frac * 100)}%`;
+                });
+            }
             model = loadModel(buffer);
             break;
         } catch (err) {

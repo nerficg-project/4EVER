@@ -439,12 +439,40 @@ payloads:
 python src/Methods/<Method>/viewer/export_4ever.py output/<Method>/<run>
 ```
 
+## Compressed files (.4evs)
+
+`compress_4ever.py` turns a dynamic ellipsoid export with the SH appearance model into a
+streamable `.4evs` file, which the viewer opens like a `.4ever` file. Every field except the SH
+residual is kept bit-exactly; the SH residual is replaced by a 65536-entry k-means palette (or
+kept exactly with `--sh raw`). The attributes are stored as lossless WebP images, which
+`stream.js` decodes with the browser's own decoders into the original `.4ever` bytes before
+`loadModel`. The primitives are grouped by the 30-frame segments in which they are visible, so a
+player can fetch each segment's new blocks by HTTP range requests (the viewer still downloads the
+whole file). The layout is documented in `compress_4ever.py`.
+
+On the 17 Epanechnikov scenes of the gallery, the default settings give 1260.8 MB -> 349.2 MB
+(3.35-3.86x per scene) at 35.0-44.0 dB mean PSNR against renders of the original files.
+Encoding takes 13-64 minutes per scene on one CPU thread, almost all of it in the k-means.
+
+To try it, serve the viewer (see Running), then compress a model from the gallery; the small
+palette makes this a quick test (about 6 minutes), the defaults take about 25:
+
+```bash
+pip install numpy pillow
+curl -L -o models/coffee_martini.4ever https://huggingface.co/datasets/fhahlbohm/4ever/resolve/main/4d/n3dv/coffee_martini/epanechnikov_ours.4ever
+python compress_4ever.py encode models/coffee_martini.4ever models/coffee_martini.4evs --palette-size 4096 --kmeans-iters 2
+python compress_4ever.py verify models/coffee_martini.4ever models/coffee_martini.4evs
+python compress_4ever.py decode models/coffee_martini.4evs coffee_martini.4ever  # back to .4ever
+```
+
+and open `?model=models/coffee_martini.4evs`.
+
 ## Running
 
 ```bash
 python3 -m http.server 8000   # from this directory
 # http://localhost:8000/                          gallery from models.json
-# http://localhost:8000/?model=<path or url>      any dynamic .4ever file, e.g. models/coffee_martini.4ever
+# http://localhost:8000/?model=<path or url>      any dynamic .4ever or .4evs file, e.g. models/coffee_martini.4ever
 ```
 
 Gallery entries come from `models.json`. An entry has a `name`, a `group` (one
