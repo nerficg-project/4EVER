@@ -412,7 +412,15 @@ class Ellipsoids(torch.nn.Module):
     def adaptive_density_control(self, grad_threshold: float, min_opacity: float, prune_large_primitives: bool, long_axis_split: bool) -> None:
         """Densify primitives and prune those that are not visible or too large."""
         raw_opacity_threshold = math.log(-math.log1p(-min_opacity))
-        densification_mask = self.densification_info[1] >= grad_threshold * self.densification_info[0].clamp_min(1.0)
+        denominator = self.densification_info[0].clamp_min(1.0)
+        densification_mask = self.densification_info[1] >= grad_threshold * denominator
+        if self.densification_info.shape[0] == 3:
+            # absolute gradient densification from AbsGS using the selection strategy of Gaussian Opacity Fields
+            n_selected = densification_mask.sum().item()
+            if n_selected > 0:
+                grads_abs = self.densification_info[2] / denominator
+                abs_grad_threshold = grads_abs.kthvalue(grads_abs.shape[0] - n_selected + 1).values
+                densification_mask |= grads_abs >= abs_grad_threshold
         is_small = torch.max(self._spatial_scales, dim=1).values <= math.log(self.percent_dense * self.training_cameras_extent)
 
         # duplicate small primitives
