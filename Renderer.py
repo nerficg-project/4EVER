@@ -99,15 +99,16 @@ class FasterHTGS4DRenderer(BaseRenderer):
         update_densification_info: bool,
         bg_color: torch.Tensor,
         structural_error_map: torch.Tensor | None = None,
+        render_confidence: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
-        """Renders an image, the confidence map (if available), and this view's densification info for a given view."""
+        """Renders an image, the confidence map (if requested and available), and this view's densification info for a given view."""
         densification_info = torch.zeros_like(self.model.gaussians.densification_info) if update_densification_info else torch.empty(0)
         image, alpha, confidence = diff_rasterize(
             **self._geometry_inputs(),
             **(self.model.gaussians.raw_appearance_parameters if self.USE_FUSED_APPEARANCE else self.model.gaussians.precomputed_colors(view)),
             densification_info=densification_info,
             rasterizer_settings=extract_settings(view, self.model.gaussians.appearance.active_degree, self.PROPER_ANTIALIASING, True, True, self.RENDER_MODE),
-            confidences=self.model.gaussians.confidences,
+            confidences=self.model.gaussians.raw_confidences if render_confidence else None,
             relocation_scores=self.model.gaussians.relocation_scores if structural_error_map is not None else None,
             structural_errors=self.model.gaussians.structural_errors if structural_error_map is not None else None,
             structural_error_map=structural_error_map,
@@ -137,7 +138,7 @@ class FasterHTGS4DRenderer(BaseRenderer):
             bg_color=view.camera.background_color if background_model is None else torch.zeros_like(view.camera.background_color),
             to_chw=to_chw or postprocess,
             clamp_output=not postprocess,
-            confidences=self.model.gaussians.confidences,
+            confidences=self.model.gaussians.raw_confidences if self.RENDER_EXTRAS else None,
             render_extras=self.RENDER_EXTRAS,
         )
         if background_model is not None:

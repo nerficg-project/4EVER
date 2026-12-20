@@ -145,9 +145,9 @@ class _Rasterize(torch.autograd.Function):
             base_colors,
             residual_params,
             mlp_weights_half,
-            confidences,
             mlp_outputs,
             fwd_ctx,
+            confidences,
             primitive_buffers,
             tile_buffers,
             instance_buffers,
@@ -225,7 +225,7 @@ def diff_rasterize(
     structural_errors: torch.Tensor | None = None,
     structural_error_map: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-    """Differentiable rasterization returning the image (3, H, W) and alpha (1, H, W); given (N, 1) confidences, the (1, H, W) confidence map
+    """Differentiable rasterization returning the image (3, H, W) and alpha (1, H, W); given (N, 1) confidences in log space, the (1, H, W) confidence map
     is returned as well; the remaining buffers are for confidence-aware densification."""
     image, alpha, confidence_map = _Rasterize.apply(
         spatial_means,
@@ -270,7 +270,7 @@ def rasterize(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
     """Rasterization for inference; returns (image, alpha, image_core, alpha_core, image_tail, alpha_tail, depth, speed, flow,
     confidence), the image includes the (3,) background color. The extras are None unless render_extras is set (the confidence
-    map also without the (N, 1) confidences): core and tail colors without background (render mode 0: everything is core), and
+    map also without the (N, 1) confidences in log space): core and tail colors without background (render mode 0: everything is core), and
     the expected view-space depth, speed (scene units per unit of normalized time), optical flow (pixels per unit of normalized
     time), and confidence map."""
     image, alpha, *extras = _C.inference(
@@ -294,3 +294,28 @@ def rasterize(
         clamp_output,
     )
     return image, alpha, *(extra if extra.numel() > 0 else None for extra in extras)
+
+
+def compute_residual_colors(
+    indices: torch.Tensor,
+    spatial_means: torch.Tensor,
+    cam_position: torch.Tensor,
+    appearance_degree: int,
+    timestamp: float,
+    base_colors: torch.Tensor,
+    residual_params: torch.Tensor | None = None,
+    mlp_weights: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Evaluates the view-dependent color residual of the indexed primitives seen from cam_position at timestamp as the rasterizer does,
+    from the same spatial means and raw appearance parameters (N, 3); no gradients."""
+    return _C.compute_residual_colors(
+        _rasterizer,
+        indices,
+        spatial_means,
+        base_colors,
+        residual_params if residual_params is not None else torch.empty(0, dtype=torch.float32, device='cuda'),
+        mlp_weights.detach().half().contiguous() if mlp_weights is not None else torch.empty(0, dtype=torch.float16, device='cuda'),
+        cam_position,
+        appearance_degree,
+        timestamp,
+    )

@@ -223,8 +223,15 @@ class FasterHTGS4DTrainer(GuiTrainer):
                 camera_centers=self.train_camera_positions,
                 min_camera_distance=dataset.default_camera.near_plane,
             )
+            # color initialization still needs visibility info after the last step but we can skip absolute gradients
+            self.model.gaussians.reset_densification_info(use_abs_grad=iteration < self.DENSIFICATION_END_ITERATION)
+            self.model.gaussians.reset_structural_errors()
         else:
-            self.model.gaussians.adaptive_density_control(self.ADC.GRAD_THRESHOLD, self.DENSIFICATION_MIN_OPACITY, iteration > self.ADC.OPACITY_RESET_INTERVAL)
+            self.model.gaussians.adaptive_density_control(
+                grad_threshold=self.ADC.GRAD_THRESHOLD,
+                min_opacity=self.DENSIFICATION_MIN_OPACITY,
+                prune_large_gaussians=iteration > self.ADC.OPACITY_RESET_INTERVAL,
+            )
             if iteration < self.DENSIFICATION_END_ITERATION:
                 self.model.gaussians.reset_densification_info(use_abs_grad=self.ADC.USE_ABS_GRAD)
         if self.requires_empty_cache:
@@ -282,19 +289,20 @@ class FasterHTGS4DTrainer(GuiTrainer):
         for view in next(self.train_loader):
             # render
             bg_color = torch.rand_like(view.camera.background_color) if self.USE_RANDOM_BACKGROUND_COLOR else view.camera.background_color
-            structural_error_map = torch.zeros((view.camera.height, view.camera.width), dtype=torch.float32, device='cuda') if confidence_densification and densifying else None
+            structural_error_map = torch.empty((view.camera.height, view.camera.width), dtype=torch.float32, device='cuda') if confidence_densification and densifying else None
             image, alpha, confidence, densification_info_single = self.renderer.render_image_training(
                 view=view,
                 update_densification_info=update_densification_info,
                 bg_color=bg_color,
                 structural_error_map=structural_error_map,
+                render_confidence=iteration >= 500,
             )
             # calculate loss
             # compose gt with background color if needed  # FIXME: integrate into data model
             rgb_gt = view.rgb
             if (alpha_gt := view.alpha) is not None:
                 rgb_gt = apply_background_color(rgb_gt, alpha_gt, bg_color)
-            loss = self.loss(image, rgb_gt, alpha, confidence=confidence if iteration >= 500 else None, structural_error_map=structural_error_map) / self.BATCH_SIZE  # confidence weighting from 500 on
+            loss = self.loss(image, rgb_gt, alpha, confidence=confidence, structural_error_map=structural_error_map) / self.BATCH_SIZE
             # backward
             loss.backward()
             if initializing_colors:

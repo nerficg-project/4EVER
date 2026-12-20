@@ -24,6 +24,7 @@ namespace faster_htgs4d::rasterization {
         const float4* right_isoclinic_rotations,
         const float* opacities,
         const AppearanceInputs& appearance,
+        const float* confidences,
         const float4* w2c,
         const float3* cam_position,
         char* primitive_buffers_blob,

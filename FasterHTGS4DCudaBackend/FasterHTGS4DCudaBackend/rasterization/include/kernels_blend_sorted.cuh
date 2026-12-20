@@ -26,9 +26,9 @@ namespace faster_htgs4d::rasterization::kernels::sorted {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
+        const float* __restrict__ confidences,
         float* __restrict__ image,
         float* __restrict__ alphas,
-        const float* __restrict__ confidences,
         float* __restrict__ confidence_map,
         uint* __restrict__ tile_max_n_processed,
         uint* __restrict__ tile_n_processed,
@@ -182,7 +182,7 @@ namespace faster_htgs4d::rasterization::kernels::sorted {
             color_alphas_core[core_idx] = make_float4(color, alpha);
             const float blending_weight = transmittance_core * alpha;
             color_core += blending_weight * color;
-            if constexpr (confidence) confidence_pixel += blending_weight * confidences[primitive_idx];
+            if constexpr (confidence) confidence_pixel += blending_weight * expf(confidences[primitive_idx]);
             transmittance_core *= 1.0f - alpha;
         }
 
@@ -216,7 +216,7 @@ namespace faster_htgs4d::rasterization::kernels::sorted {
                 // a negative opacity marks Gaussians whose fragments need the depth test
                 if (fragment_needs_depth_test(MT3, near_plane, far_plane)) color_opacity.w = -color_opacity.w;
                 collected_color_opacity[thread_rank] = color_opacity;
-                if constexpr (confidence) collected_confidence[thread_rank] = confidences[primitive_idx];
+                if constexpr (confidence) collected_confidence[thread_rank] = expf(confidences[primitive_idx]);
             }
             block.sync();
             const int current_batch_size = min(traits::block_size_blend, n_points_remaining);
@@ -353,6 +353,7 @@ namespace faster_htgs4d::rasterization::kernels::sorted {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
+        const float* __restrict__ confidences,
         const float* __restrict__ grad_image,
         const float* __restrict__ grad_alphas,
         const float* __restrict__ grad_confidence_map,
@@ -671,7 +672,7 @@ namespace faster_htgs4d::rasterization::kernels::sorted {
                 atomicAdd(&grad_position_view_abs[primitive_idx].y, dL_dposition_view_abs_accum.y);
                 atomicAdd(&grad_position_view_abs[primitive_idx].z, dL_dposition_view_abs_accum.z);
             }
-            if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum);
+            if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum * expf(confidences[primitive_idx]));
             if constexpr (impact) {
                 // relocation scores are non-negative, so their bit patterns order like signed integers
                 if (max_relocation_score > 0.0f) atomicMax(reinterpret_cast<int*>(&relocation_scores[primitive_idx]), __float_as_int(max_relocation_score));

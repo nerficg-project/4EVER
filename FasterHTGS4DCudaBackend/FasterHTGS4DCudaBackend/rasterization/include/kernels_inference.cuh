@@ -102,7 +102,7 @@ namespace faster_htgs4d::rasterization::kernels::inference {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         const float3* __restrict__ primitive_motion,
         const float3* __restrict__ bg_color,
         float* __restrict__ image,
@@ -237,7 +237,7 @@ namespace faster_htgs4d::rasterization::kernels::inference {
             const float alpha = stored_alphas[storage_idx];
             color_pixel += transmittance_pixel * alpha * make_float3(color_opacity);
             if constexpr (extras) {
-                extras_pixel += transmittance_pixel * alpha * make_float2(primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f, stored_depths[storage_idx]);
+                extras_pixel += transmittance_pixel * alpha * make_float2(confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f, stored_depths[storage_idx]);
                 motion_pixel += transmittance_pixel * alpha * primitive_motion[primitive_idx];
             }
             transmittance_pixel *= 1.0f - alpha;
@@ -266,7 +266,7 @@ namespace faster_htgs4d::rasterization::kernels::inference {
                 if (extras || fragment_needs_depth_test(MT3, near_plane, far_plane)) color_opacity.w = -color_opacity.w;
                 collected_fragment[thread_rank].color_opacity = color_opacity;
                 if constexpr (extras) {
-                    collected_confidence[thread_rank] = primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f;
+                    collected_confidence[thread_rank] = confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f;
                     collected_motion[thread_rank] = primitive_motion[primitive_idx];
                 }
             }
@@ -338,7 +338,7 @@ namespace faster_htgs4d::rasterization::kernels::inference {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         const float3* __restrict__ primitive_motion,
         const float3* __restrict__ bg_color,
         float* __restrict__ image,
@@ -418,7 +418,7 @@ namespace faster_htgs4d::rasterization::kernels::inference {
                 collected_depth[thread_rank] = setup_fragment_depth(MT1, MT2, MT3, u_center, v_center, focal_x_rcp, focal_y_rcp, q1, q2);
                 collected_color_opacity[thread_rank] = color_opacity;
                 if constexpr (extras) {
-                    collected_confidence[thread_rank] = primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f;
+                    collected_confidence[thread_rank] = confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f;
                     collected_motion[thread_rank] = primitive_motion[primitive_idx];
                 }
             }

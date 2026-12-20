@@ -62,9 +62,9 @@ namespace faster_htgs4d::rasterization {
         const torch::Tensor& base_colors,
         const torch::Tensor& residual_params,
         const torch::Tensor& mlp_weights,
-        const torch::Tensor& confidences,
         const torch::Tensor& mlp_outputs,
         const torch::Tensor& fwd_ctx,
+        const torch::Tensor& confidences,
         const torch::Tensor& primitive_buffers,
         const torch::Tensor& tile_buffers,
         const torch::Tensor& instance_buffers,
@@ -106,7 +106,7 @@ namespace faster_htgs4d::rasterization {
         const torch::Tensor& base_colors,
         const torch::Tensor& residual_params,
         const torch::Tensor& mlp_weights,
-        const torch::Tensor& confidences,                      // activated per-Gaussian confidences (empty -> no confidence map)
+        const torch::Tensor& confidences,
         const torch::Tensor& bg_color,
         const torch::Tensor& w2c,
         const torch::Tensor& cam_position,
@@ -127,5 +127,17 @@ namespace faster_htgs4d::rasterization {
         const bool render_extras,
         const bool to_chw,
         const bool clamp_output);
+
+    torch::Tensor
+    residual_colors_wrapper(
+        Rasterizer& rasterizer,
+        const torch::Tensor& indices,
+        const torch::Tensor& spatial_means,
+        const torch::Tensor& base_colors,
+        const torch::Tensor& residual_params,
+        const torch::Tensor& mlp_weights,
+        const torch::Tensor& cam_position,
+        const int appearance_degree,
+        const float timestamp);
 
 }
