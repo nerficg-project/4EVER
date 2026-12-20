@@ -31,6 +31,7 @@ from Optim.Samplers.TorchLoader import get_batch_iterator, get_torch_dataloader
     ADC=Framework.ConfigParameterList(
         GRAD_THRESHOLD=0.0002,
         PERCENT_DENSE=0.01,
+        USE_ABS_GRAD=False,
         OPACITY_RESET_INTERVAL=3_000,
         EXTRA_OPACITY_RESET_ITERATION=500,
     ),
@@ -174,7 +175,7 @@ class FasterHTGS4DTrainer(GuiTrainer):
         self.model.gaussians.initialize_from_point_cloud(point_cloud, time_range, fps)
         self.model.gaussians.training_setup(self, radius)
         if self.DENSIFICATION_MODE == 'adc':
-            self.model.gaussians.reset_densification_info()
+            self.model.gaussians.reset_densification_info(use_abs_grad=self.ADC.USE_ABS_GRAD)
         elif self.DENSIFICATION_MODE == 'confidence':
             self.model.gaussians.reset_relocation_scores()
             self.model.gaussians.reset_densification_info(use_abs_grad=True)
@@ -223,7 +224,7 @@ class FasterHTGS4DTrainer(GuiTrainer):
         else:
             self.model.gaussians.adaptive_density_control(self.ADC.GRAD_THRESHOLD, self.DENSIFICATION_MIN_OPACITY, iteration > self.ADC.OPACITY_RESET_INTERVAL)
             if iteration < self.DENSIFICATION_END_ITERATION:
-                self.model.gaussians.reset_densification_info()
+                self.model.gaussians.reset_densification_info(use_abs_grad=self.ADC.USE_ABS_GRAD)
         if self.requires_empty_cache:
             torch.cuda.empty_cache()
         if self.FILTER_3D.USE:
