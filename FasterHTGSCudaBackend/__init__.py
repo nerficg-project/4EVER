@@ -11,15 +11,15 @@ __install_command__ = [
 ]
 
 try:
-    from .FasterHTGSCudaBackend.torch_bindings.rasterization import diff_rasterize, rasterize, RasterizerSettings, initialize_appearance, initialize_residual_mlp
+    from .FasterHTGSCudaBackend.torch_bindings.rasterization import diff_rasterize, rasterize, RasterizerSettings, initialize_appearance, initialize_residual_mlp, compute_residual_colors
     from .FasterHTGSCudaBackend.torch_bindings.adam import FusedAdam
     from .FasterHTGSCudaBackend.torch_bindings.filter3d import update_3d_filter
-    from .FasterHTGSCudaBackend.torch_bindings.densification import relocation_adjustment, add_noise
+    from .FasterHTGSCudaBackend.torch_bindings.densification import relocation_adjustment, add_noise, compute_color_initialization_targets
     __all__ = [
-        'diff_rasterize', 'rasterize', 'RasterizerSettings', 'initialize_appearance', 'initialize_residual_mlp',
+        'diff_rasterize', 'rasterize', 'RasterizerSettings', 'initialize_appearance', 'initialize_residual_mlp', 'compute_residual_colors',
         'FusedAdam',
         'update_3d_filter',
-        'relocation_adjustment', 'add_noise'
+        'relocation_adjustment', 'add_noise', 'compute_color_initialization_targets'
     ]
     # set up jit runtime compilation
     import os

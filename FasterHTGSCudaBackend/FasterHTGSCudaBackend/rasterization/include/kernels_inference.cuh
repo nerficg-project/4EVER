@@ -89,7 +89,7 @@ namespace faster_htgs::rasterization::kernels::inference {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         const float3* __restrict__ bg_color,
         float* __restrict__ image,
         float* __restrict__ alphas,
@@ -218,7 +218,7 @@ namespace faster_htgs::rasterization::kernels::inference {
             const float4 color_opacity = primitive_color_opacity[primitive_idx];
             const float alpha = stored_alphas[storage_idx];
             color_pixel += transmittance_pixel * alpha * make_float3(color_opacity);
-            if constexpr (extras) extras_pixel += transmittance_pixel * alpha * make_float2(primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f, stored_depths[storage_idx]);
+            if constexpr (extras) extras_pixel += transmittance_pixel * alpha * make_float2(confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f, stored_depths[storage_idx]);
             transmittance_pixel *= 1.0f - alpha;
         }
         // sorted by instance index, the tail pass skips the core fragments with a single comparison
@@ -244,7 +244,7 @@ namespace faster_htgs::rasterization::kernels::inference {
                 // a negative opacity marks Gaussians whose fragments need their depth
                 if (extras || fragment_needs_depth_test(MT3, near_plane, far_plane)) color_opacity.w = -color_opacity.w;
                 collected_fragment[thread_rank].color_opacity = color_opacity;
-                if constexpr (extras) collected_confidence[thread_rank] = primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f;
+                if constexpr (extras) collected_confidence[thread_rank] = confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f;
             }
             block.sync();
             const int current_batch_size = min(traits::block_size_blend, n_points_remaining);
@@ -311,7 +311,7 @@ namespace faster_htgs::rasterization::kernels::inference {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         const float3* __restrict__ bg_color,
         float* __restrict__ image,
         float* __restrict__ alphas,
@@ -384,7 +384,7 @@ namespace faster_htgs::rasterization::kernels::inference {
                 collected_q2[thread_rank] = q2;
                 collected_depth[thread_rank] = setup_fragment_depth(MT1, MT2, MT3, u_center, v_center, focal_x_rcp, focal_y_rcp, q1, q2);
                 collected_color_opacity[thread_rank] = color_opacity;
-                if constexpr (extras) collected_confidence[thread_rank] = primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f;
+                if constexpr (extras) collected_confidence[thread_rank] = confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f;
             }
             block.sync();
             if (!inside) continue;

@@ -32,6 +32,7 @@ namespace {
         TileBuffers& tile_buffers,
         char* bucket_buffers_blob,
         const uint* instance_primitive_indices,
+        const float* confidences,
         const float* grad_image,
         const float* grad_alpha,
         const float* grad_confidence_map,
@@ -77,6 +78,7 @@ namespace {
             primitive_buffers.MT2,
             primitive_buffers.MT3,
             primitive_buffers.color_opacity,
+            confidences,
             grad_image,
             grad_alpha,
             grad_confidence_map,
@@ -123,6 +125,7 @@ namespace {
         const uint* instance_primitive_indices,
         const dim3& grid,
         const dim3& block,
+        const float* confidences,
         const float* grad_image,
         const float* grad_alpha,
         const float* grad_confidence_map,
@@ -165,6 +168,7 @@ namespace {
             primitive_buffers.MT2,
             primitive_buffers.MT3,
             primitive_buffers.color_opacity,
+            confidences,
             grad_image,
             grad_alpha,
             grad_confidence_map,
@@ -211,6 +215,7 @@ void faster_htgs::rasterization::backward(
     const float4* rotations,
     const float* opacities,
     const AppearanceInputs& appearance,
+    const float* confidences,
     const float4* w2c,
     const float3* cam_position,
     char* primitive_buffers_blob,
@@ -263,12 +268,12 @@ void faster_htgs::rasterization::backward(
 
     // note that with c++20 one could use a templated lambda to improve readability here
     #define BLEND_BACKWARD_SORTED_ARGS \
-        primitive_buffers, tile_buffers, blend_buffers_blob, instance_primitive_indices, \
+        primitive_buffers, tile_buffers, blend_buffers_blob, instance_primitive_indices, confidences, \
         grad_image, grad_alpha, grad_confidence_map, image, alpha, structural_error_map, \
         grad_MT1, grad_MT2, grad_MT3, grad_opacities, grad_color_helper, grad_confidences, grad_position_view_abs, relocation_scores, structural_errors, \
         n_primitives, n_buckets, width, height, grid.x, n_tiles, focal_x, focal_y, center_x, center_y, near_plane, far_plane, stream
     #define BLEND_BACKWARD_HYBRID_ARGS \
-        primitive_buffers, tile_buffers, blend_buffers_blob, instance_primitive_indices, grid, block, \
+        primitive_buffers, tile_buffers, blend_buffers_blob, instance_primitive_indices, grid, block, confidences, \
         grad_image, grad_alpha, grad_confidence_map, image, alpha, structural_error_map, \
         grad_MT1, grad_MT2, grad_MT3, grad_opacities, grad_color_helper, grad_confidences, grad_position_view_abs, relocation_scores, structural_errors, \
         n_primitives, width, height, focal_x, focal_y, center_x, center_y, near_plane, far_plane, stream

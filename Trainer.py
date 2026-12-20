@@ -185,11 +185,26 @@ class FasterHTGSTrainer(GuiTrainer):
     def densify(self, iteration: int, dataset: 'BaseDataset') -> None:
         """Apply densification."""
         if self.DENSIFICATION_MODE == 'mcmc':
-            self.model.gaussians.mcmc_densification(min_opacity=self.DENSIFICATION_MIN_OPACITY, cap_max=self.MAX_PRIMITIVES)
+            self.model.gaussians.mcmc_densification(
+                min_opacity=self.DENSIFICATION_MIN_OPACITY,
+                cap_max=self.MAX_PRIMITIVES,
+            )
         elif self.DENSIFICATION_MODE == 'confidence':
-            self.model.gaussians.confidence_densification(min_opacity=self.DENSIFICATION_MIN_OPACITY, cap_max=self.MAX_PRIMITIVES, iteration=iteration, relocate=(iteration - self.DENSIFICATION_START_ITERATION) % self.CONFIDENCE.RELOCATION_INTERVAL == 0)
+            self.model.gaussians.confidence_densification(
+                min_opacity=self.DENSIFICATION_MIN_OPACITY,
+                cap_max=self.MAX_PRIMITIVES,
+                iteration=iteration,
+                relocate=(iteration - self.DENSIFICATION_START_ITERATION) % self.CONFIDENCE.RELOCATION_INTERVAL == 0,
+            )
+            # color initialization still needs visibility info after the last step but we can skip absolute gradients
+            self.model.gaussians.reset_densification_info(use_abs_grad=iteration < self.DENSIFICATION_END_ITERATION)
+            self.model.gaussians.reset_structural_errors()
         else:
-            self.model.gaussians.adaptive_density_control(self.ADC.GRAD_THRESHOLD, self.DENSIFICATION_MIN_OPACITY, iteration > self.ADC.OPACITY_RESET_INTERVAL)
+            self.model.gaussians.adaptive_density_control(
+                grad_threshold=self.ADC.GRAD_THRESHOLD,
+                min_opacity=self.DENSIFICATION_MIN_OPACITY,
+                prune_large_gaussians=iteration > self.ADC.OPACITY_RESET_INTERVAL,
+            )
             if iteration < self.DENSIFICATION_END_ITERATION:
                 self.model.gaussians.reset_densification_info(use_abs_grad=self.ADC.USE_ABS_GRAD)
         if self.requires_empty_cache:
@@ -246,19 +261,20 @@ class FasterHTGSTrainer(GuiTrainer):
             visibility_counts = self.model.gaussians.densification_info[0, color_init_candidates]
         # render
         bg_color = torch.rand_like(view.camera.background_color) if self.USE_RANDOM_BACKGROUND_COLOR else view.camera.background_color
-        structural_error_map = torch.zeros((view.camera.height, view.camera.width), dtype=torch.float32, device='cuda') if confidence_densification and densifying else None
+        structural_error_map = torch.empty((view.camera.height, view.camera.width), dtype=torch.float32, device='cuda') if confidence_densification and densifying else None
         image, alpha, confidence = self.renderer.render_image_training(
             view=view,
             update_densification_info=(self.DENSIFICATION_MODE == 'adc' and densifying) or initializing_colors,
             bg_color=bg_color,
             structural_error_map=structural_error_map,
+            render_confidence=iteration >= 500,
         )
         # calculate loss
         # compose gt with background color if needed  # FIXME: integrate into data model
         rgb_gt = view.rgb
         if (alpha_gt := view.alpha) is not None:
             rgb_gt = apply_background_color(rgb_gt, alpha_gt, bg_color)
-        loss = self.loss(image, rgb_gt, alpha, confidence=confidence if iteration >= 500 else None, structural_error_map=structural_error_map)  # confidence weighting from 500 on
+        loss = self.loss(image, rgb_gt, alpha, confidence=confidence, structural_error_map=structural_error_map)
         # backward
         loss.backward()
         if initializing_colors:

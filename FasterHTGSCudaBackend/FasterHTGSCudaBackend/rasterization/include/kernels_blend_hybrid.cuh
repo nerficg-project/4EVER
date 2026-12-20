@@ -22,9 +22,9 @@ namespace faster_htgs::rasterization::kernels::hybrid {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
+        const float* __restrict__ confidences,
         float* __restrict__ image,
         float* __restrict__ alphas,
-        const float* __restrict__ confidences,
         float* __restrict__ confidence_map,
         uint* __restrict__ pixel_primitive_indices_core,
         float4* __restrict__ pixel_grad_info_core,
@@ -98,7 +98,7 @@ namespace faster_htgs::rasterization::kernels::hybrid {
                 collected_depth[thread_rank] = setup_fragment_depth(MT1, MT2, MT3, u_center, v_center, focal_x_rcp, focal_y_rcp, q1, q2);
                 collected_color[thread_rank] = make_float3(color_opacity);
                 collected_opacity[thread_rank] = color_opacity.w;
-                if constexpr (confidence) collected_confidence[thread_rank] = confidences[primitive_idx];
+                if constexpr (confidence) collected_confidence[thread_rank] = expf(confidences[primitive_idx]);
             }
             block.sync();
             if (inside) {
@@ -219,6 +219,7 @@ namespace faster_htgs::rasterization::kernels::hybrid {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_opacity,
+        const float* __restrict__ confidences,
         const float* __restrict__ grad_image,
         const float* __restrict__ grad_alphas,
         const float* __restrict__ grad_confidence_map,
@@ -473,7 +474,7 @@ namespace faster_htgs::rasterization::kernels::hybrid {
                     atomicAdd(&grad_position_view_abs[primitive_idx].y, dL_dposition_view_abs_accum.y);
                     atomicAdd(&grad_position_view_abs[primitive_idx].z, dL_dposition_view_abs_accum.z);
                 }
-                if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum);
+                if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum * expf(confidences[primitive_idx]));
                 if constexpr (impact) {
                     // relocation scores are non-negative, so their bit patterns order like signed integers
                     if (max_relocation_score > 0.0f) atomicMax(reinterpret_cast<int*>(&relocation_scores[primitive_idx]), __float_as_int(max_relocation_score));

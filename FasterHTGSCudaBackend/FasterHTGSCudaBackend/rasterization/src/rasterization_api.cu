@@ -113,9 +113,9 @@ faster_htgs::rasterization::forward_wrapper(
         reinterpret_cast<float4*>(rotations.data_ptr<float>()),
         opacities.data_ptr<float>(),
         appearance,
+        render_confidence ? confidences.data_ptr<float>() : nullptr,
         reinterpret_cast<float4*>(w2c.contiguous().data_ptr<float>()),
         reinterpret_cast<float3*>(cam_position.contiguous().data_ptr<float>()),
-        render_confidence ? confidences.data_ptr<float>() : nullptr,
         image.data_ptr<float>(),
         alpha.data_ptr<float>(),
         render_confidence ? confidence_map.data_ptr<float>() : nullptr,
@@ -162,9 +162,9 @@ faster_htgs::rasterization::backward_wrapper(
     const torch::Tensor& base_colors,
     const torch::Tensor& residual_params,
     const torch::Tensor& mlp_weights,
-    const torch::Tensor& confidences,
     const torch::Tensor& mlp_outputs,
     const torch::Tensor& fwd_ctx,
+    const torch::Tensor& confidences,
     const torch::Tensor& primitive_buffers,
     const torch::Tensor& tile_buffers,
     const torch::Tensor& instance_buffers,
@@ -247,6 +247,7 @@ faster_htgs::rasterization::backward_wrapper(
         reinterpret_cast<float4*>(rotations.data_ptr<float>()),
         opacities.data_ptr<float>(),
         appearance,
+        confidence ? confidences.data_ptr<float>() : nullptr,
         reinterpret_cast<float4*>(w2c.contiguous().data_ptr<float>()),
         reinterpret_cast<float3*>(cam_position.contiguous().data_ptr<float>()),
         reinterpret_cast<char*>(primitive_buffers.data_ptr()),
@@ -374,9 +375,9 @@ faster_htgs::rasterization::inference_wrapper(
         reinterpret_cast<float4*>(rotations.data_ptr<float>()),
         opacities.data_ptr<float>(),
         appearance,
+        render_confidence ? confidences.data_ptr<float>() : nullptr,
         reinterpret_cast<float4*>(w2c.contiguous().data_ptr<float>()),
         reinterpret_cast<float3*>(cam_position.contiguous().data_ptr<float>()),
-        render_confidence ? confidences.data_ptr<float>() : nullptr,
         reinterpret_cast<float3*>(bg_color.contiguous().data_ptr<float>()),
         image.data_ptr<float>(),
         alpha.data_ptr<float>(),
@@ -406,4 +407,46 @@ faster_htgs::rasterization::inference_wrapper(
     );
 
     return {image, alpha, image_core, alpha_core, image_tail, alpha_tail, depth, confidence_map};
+}
+
+torch::Tensor
+faster_htgs::rasterization::residual_colors_wrapper(
+    Rasterizer& rasterizer,
+    const torch::Tensor& indices,
+    const torch::Tensor& means,
+    const torch::Tensor& base_colors,
+    const torch::Tensor& residual_params,
+    const torch::Tensor& mlp_weights,
+    const torch::Tensor& cam_position,
+    const int appearance_degree)
+{
+    const at::cuda::CUDAGuard device_guard(means.device());
+
+    const int n_indices = indices.size(0);
+    torch::Tensor residual_colors = torch::empty({n_indices, 3}, torch::TensorOptions().dtype(torch::kFloat).device(torch::kCUDA));
+    if (n_indices == 0) return residual_colors;
+    const bool fused_mlp = rasterizer.is_neural();
+    if (fused_mlp) rasterizer.upload_params(mlp_weights);
+    const AppearanceInputs appearance {
+        nullptr,
+        reinterpret_cast<const float3*>(base_colors.data_ptr<float>()),
+        residual_params.numel() > 0 ? residual_params.data_ptr<float>() : nullptr,
+        fused_mlp ? rasterizer.params_jit() : nullptr,
+        nullptr,
+        nullptr,
+    };
+
+    rasterizer.residual_colors_kernel()->launch(
+        div_round_up(n_indices, config::block_size_residual_colors), config::block_size_residual_colors, 0, at::cuda::getCurrentCUDAStream(),
+        indices.contiguous().data_ptr<int64_t>(),
+        reinterpret_cast<const float3*>(means.contiguous().data_ptr<float>()),
+        appearance,
+        reinterpret_cast<const float3*>(cam_position.contiguous().data_ptr<float>()),
+        reinterpret_cast<float3*>(residual_colors.data_ptr<float>()),
+        n_indices,
+        appearance_degree
+    );
+    CHECK_CUDA(config::debug, "compute_residual_colors")
+
+    return residual_colors;
 }
