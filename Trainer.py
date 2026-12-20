@@ -62,6 +62,8 @@ from Optim.point_cloud_utils import compute_dense_point_cloud
         DISTORTION_NORMALIZE=True,  # normalize core weights inside the loss (removes the shrink-the-core incentive of the raw loss)
         LAMBDA_COLOR_VARIANCE=0.0,  # weight for the color variance loss (CoMe, https://arxiv.org/abs/2603.24725; RENDER_MODE 0, 3, or 4)
         COLOR_VARIANCE_START_ITERATION=20_000,  # start of the color variance loss (SteadySplats, https://arxiv.org/abs/2610.05576)
+        LAMBDA_CONFIDENCE_REGULARIZATION=0.075,  # weight for the confidence regularization
+        LAMBDA_ALPHA_REGULARIZATION=0.001,  # only active with the background model (MODEL.USE_ENVMAP)
     ),
     OPTIMIZER=Framework.ConfigParameterList(
         LEARNING_RATE_MEANS_INIT=0.00016,
