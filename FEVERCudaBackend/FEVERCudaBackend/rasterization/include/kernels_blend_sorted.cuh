@@ -30,7 +30,7 @@ namespace fever::rasterization::kernels::sorted {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_density,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         float* __restrict__ image,
         float* __restrict__ alphas,
         float* __restrict__ distortion,            // per-pixel mip-NeRF 360 distortion over the core (nullptr -> disabled)
@@ -157,13 +157,14 @@ namespace fever::rasterization::kernels::sorted {
             }
         }
 
-        // gather t0, t1, color, and density of final core fragments from MT (epanechnikov: peak density, chord center and
-        // reciprocal half length)
+        // gather t0, t1, color, density, and confidence of final core fragments from MT (epanechnikov: peak density, chord
+        // center and reciprocal half length)
         float3 colors_core[n_core_storage];
         float t1s_core[n_core_storage];
         float densities_core[n_core_storage];
         float centers_core[n_core_storage];
         float half_length_rcps_core[n_core_storage];
+        float confidences_core[confidence ? n_core_storage : 1];
         uint clipped_near_core = 0u, clipped_far_core = 0u; // epanechnikov only
         #pragma unroll
         for (int core_idx = 0; core_idx < n_core; ++core_idx) {
@@ -176,6 +177,7 @@ namespace fever::rasterization::kernels::sorted {
                 continue;
             }
             const uint primitive_idx = instance_primitive_indices[instance_indices_core[core_idx]];
+            if constexpr (confidence) confidences_core[core_idx] = expf(confidences[primitive_idx]);
             float z_min, z_max, q;
             intersect_core_primitive(primitive_MT1[primitive_idx], primitive_MT2[primitive_idx], primitive_MT3[primitive_idx], u, v, z_min, z_max, q);
             t0s_core[core_idx] = fmaxf(z_min, near_plane) * ray_direction_view_z_rcp;
@@ -267,7 +269,7 @@ namespace fever::rasterization::kernels::sorted {
                 const float4 color_density = primitive_color_density[primitive_idx];
                 collected_color[thread_rank] = make_float3(color_density);
                 collected_density[thread_rank] = color_density.w;
-                if constexpr (confidence) collected_confidence[thread_rank] = primitive_confidences[primitive_idx];
+                if constexpr (confidence) collected_confidence[thread_rank] = expf(confidences[primitive_idx]);
             }
             block.sync();
             const int current_batch_size = min(traits::block_size_blend, n_points_remaining);
@@ -366,14 +368,12 @@ namespace fever::rasterization::kernels::sorted {
                 }
                 if constexpr (variance) pixel_core_mean_color[pixel_idx] = alpha_core > 0.0f ? color_core / alpha_core : make_float3(0.0f);
 
-                // the core blending weight of each fragment is its precomputed color gradient; the core is read back from the
-                // stored buffers instead of being kept in registers through the tail pass
+                // the core blending weight of each fragment is its precomputed color gradient
                 if constexpr (confidence) {
                     #pragma unroll
                     for (int core_idx = 0; core_idx < n_core; ++core_idx) {
                         if (t0s_core[core_idx] == __FLT_MAX__) continue; // empty slot
-                        const uint primitive_idx = instance_primitive_indices[pixel_instance_indices_core[core_idx * n_pixels + pixel_idx]];
-                        confidence_pixel += pixel_grad_info_core_density_color[n_pixels * core_idx + pixel_idx].w * primitive_confidences[primitive_idx];
+                        confidence_pixel += pixel_grad_info_core_density_color[n_pixels * core_idx + pixel_idx].w * confidences_core[core_idx];
                     }
                 }
 
@@ -460,6 +460,7 @@ namespace fever::rasterization::kernels::sorted {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_density,
+        const float* __restrict__ confidences,
         const float* __restrict__ grad_image,
         const float* __restrict__ grad_alphas,
         const float* __restrict__ grad_distortion,  // per-pixel dL/d(distortion map) (nullptr -> disabled)
@@ -881,7 +882,7 @@ namespace fever::rasterization::kernels::sorted {
                 atomicAdd(&grad_position_view_abs[primitive_idx].y, dL_dposition_view_abs_accum.y);
                 atomicAdd(&grad_position_view_abs[primitive_idx].z, dL_dposition_view_abs_accum.z);
             }
-            if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum);
+            if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum * expf(confidences[primitive_idx]));
             if constexpr (impact) {
                 // relocation scores are non-negative, so their bit patterns order like signed integers
                 if (max_relocation_score > 0.0f) atomicMax(reinterpret_cast<int*>(&relocation_scores[primitive_idx]), __float_as_int(max_relocation_score));

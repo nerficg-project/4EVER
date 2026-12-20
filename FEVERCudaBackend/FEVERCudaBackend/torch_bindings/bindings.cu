@@ -21,7 +21,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("forward", &rasterization_api::forward_wrapper);
     m.def("backward", &rasterization_api::backward_wrapper);
     m.def("inference", &rasterization_api::inference_wrapper);
+    m.def("compute_residual_colors", &rasterization_api::residual_colors_wrapper);
     m.def("adam_step", &adam_api::adam_step_wrapper);
     m.def("update_3d_filter", &filter3d_api::update_3d_filter_wrapper);
     m.def("add_noise", &densification_api::add_noise_wrapper);
+    m.def("compute_color_initialization_targets", &densification_api::color_initialization_targets_wrapper);
 }

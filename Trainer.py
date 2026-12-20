@@ -195,11 +195,30 @@ class FEVERTrainer(GuiTrainer):
     def densify(self, iteration: int, dataset: 'BaseDataset') -> None:
         """Apply densification."""
         if self.DENSIFICATION_MODE == 'mcmc':
-            self.model.primitives.mcmc_densification(min_opacity=self.DENSIFICATION_MIN_OPACITY, cap_max=self.MAX_PRIMITIVES, long_axis_split=self.LONG_AXIS_SPLIT)
+            self.model.primitives.mcmc_densification(
+                min_opacity=self.DENSIFICATION_MIN_OPACITY,
+                cap_max=self.MAX_PRIMITIVES,
+                long_axis_split=self.LONG_AXIS_SPLIT,
+            )
         elif self.DENSIFICATION_MODE == 'confidence':
-            self.model.primitives.confidence_densification(min_opacity=self.DENSIFICATION_MIN_OPACITY, cap_max=self.MAX_PRIMITIVES, iteration=iteration, relocate=(iteration - self.DENSIFICATION_START_ITERATION) % self.CONFIDENCE.RELOCATION_INTERVAL == 0, long_axis_split=self.LONG_AXIS_SPLIT, relocate_huge_faint=self.CONFIDENCE.RELOCATE_HUGE_FAINT_PRIMITIVES)
+            self.model.primitives.confidence_densification(
+                min_opacity=self.DENSIFICATION_MIN_OPACITY,
+                cap_max=self.MAX_PRIMITIVES,
+                iteration=iteration,
+                relocate=(iteration - self.DENSIFICATION_START_ITERATION) % self.CONFIDENCE.RELOCATION_INTERVAL == 0,
+                long_axis_split=self.LONG_AXIS_SPLIT,
+                relocate_huge_faint=self.CONFIDENCE.RELOCATE_HUGE_FAINT_PRIMITIVES,
+            )
+            # color initialization still needs visibility info after the last step but we can skip absolute gradients
+            self.model.primitives.reset_densification_info(use_abs_grad=iteration < self.DENSIFICATION_END_ITERATION)
+            self.model.primitives.reset_structural_errors()
         else:
-            self.model.primitives.adaptive_density_control(self.ADC.GRAD_THRESHOLD, self.DENSIFICATION_MIN_OPACITY, iteration > self.ADC.OPACITY_RESET_INTERVAL, self.LONG_AXIS_SPLIT)
+            self.model.primitives.adaptive_density_control(
+                grad_threshold=self.ADC.GRAD_THRESHOLD,
+                min_opacity=self.DENSIFICATION_MIN_OPACITY,
+                prune_large_primitives=iteration > self.ADC.OPACITY_RESET_INTERVAL,
+                long_axis_split=self.LONG_AXIS_SPLIT,
+            )
             if iteration < self.DENSIFICATION_END_ITERATION:
                 self.model.primitives.reset_densification_info(use_abs_grad=self.ADC.USE_ABS_GRAD)
         if self.requires_empty_cache:
@@ -256,12 +275,13 @@ class FEVERTrainer(GuiTrainer):
             visibility_counts = self.model.primitives.densification_info[0, color_init_candidates]
         # render
         bg_color = torch.rand_like(view.camera.background_color) if self.USE_RANDOM_BACKGROUND_COLOR else view.camera.background_color
-        structural_error_map = torch.zeros((view.camera.height, view.camera.width), dtype=torch.float32, device='cuda') if confidence_densification and densifying else None
+        structural_error_map = torch.empty((view.camera.height, view.camera.width), dtype=torch.float32, device='cuda') if confidence_densification and densifying else None
         image, alpha, distortion, confidence, color_variance = self.renderer.render_image_training(
             view=view,
             update_densification_info=(self.DENSIFICATION_MODE == 'adc' and densifying) or initializing_colors,
             bg_color=bg_color,
             structural_error_map=structural_error_map,
+            render_confidence=iteration >= 500,
             render_color_variance=self.LOSS.LAMBDA_COLOR_VARIANCE > 0.0 and iteration >= self.LOSS.COLOR_VARIANCE_START_ITERATION,
         )
         # calculate loss
@@ -269,7 +289,7 @@ class FEVERTrainer(GuiTrainer):
         rgb_gt = view.rgb
         if (alpha_gt := view.alpha) is not None:
             rgb_gt = apply_background_color(rgb_gt, alpha_gt, bg_color)
-        loss = self.loss(image, rgb_gt, alpha, distortion, confidence=confidence if iteration >= 500 else None, structural_error_map=structural_error_map, color_variance=color_variance)  # confidence weighting from 500 on
+        loss = self.loss(image, rgb_gt, alpha, distortion, confidence=confidence, structural_error_map=structural_error_map, color_variance=color_variance)
         # backward
         loss.backward()
         if initializing_colors:

@@ -24,7 +24,7 @@ namespace fever::rasterization::kernels::hybrid {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_density,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         float* __restrict__ image,
         float* __restrict__ alphas,
         float* __restrict__ confidence_map,
@@ -67,15 +67,17 @@ namespace fever::rasterization::kernels::hybrid {
         __shared__ float4 collected_MT3[traits::block_size_blend];
         __shared__ float3 collected_color[traits::block_size_blend];
         __shared__ float collected_density[traits::block_size_blend];
+        __shared__ float collected_confidence[confidence ? traits::block_size_blend : 1];
 
         // initialize local storage
         float transmittance_tail = 1.0f;
         float4 premultiplied_color_alpha_tail = {0.0f, 0.0f, 0.0f, 0.0f};
         float premultiplied_confidence_tail = 0.0f;
         uint primitive_indices_core[n_core];
-        // render mode 1: color + alpha and midpoint depth per core fragment
+        // render mode 1: color + alpha, midpoint depth, and confidence per core fragment
         float4 color_alphas_core[n_core];
         float depths_core[n_core];
+        float confidences_core[confidence && !overlap ? n_core : 1];
         // render mode 2: entry depth per core fragment (the rest is gathered after the selection)
         float t0s_core[n_core];
         int n_valid_core = 0;
@@ -88,6 +90,7 @@ namespace fever::rasterization::kernels::hybrid {
             else {
                 color_alphas_core[i] = {0.0f, 0.0f, 0.0f, 0.0f};
                 depths_core[i] = __FLT_MAX__;
+                if constexpr (confidence) confidences_core[i] = 0.0f;
             }
         }
 
@@ -104,6 +107,7 @@ namespace fever::rasterization::kernels::hybrid {
                 const float4 color_density = primitive_color_density[primitive_idx];
                 collected_color[thread_rank] = make_float3(color_density);
                 collected_density[thread_rank] = color_density.w;
+                if constexpr (confidence) collected_confidence[thread_rank] = expf(confidences[primitive_idx]);
             }
             block.sync();
             if (inside) {
@@ -152,17 +156,20 @@ namespace fever::rasterization::kernels::hybrid {
                         float3 color = collected_color[j];
                         float density = collected_density[j];
                         float leftover_z_min = z_min, leftover_z_max = z_max, leftover_q = numerator * denominator_rcp;
+                        float fragment_confidence = 0.0f;
+                        if constexpr (confidence) fragment_confidence = collected_confidence[j];
                         if (primitive_idx != collected_primitive_indices[j]) {
                             if (!intersect_primitive(primitive_MT1[primitive_idx], primitive_MT2[primitive_idx], primitive_MT3[primitive_idx], u, v, leftover_z_min, leftover_z_max, leftover_q)) continue;
                             t1 = fminf(leftover_z_max, far_plane) * ray_direction_view_z_rcp;
                             const float4 color_density = primitive_color_density[primitive_idx];
                             color = make_float3(color_density);
                             density = color_density.w;
+                            if constexpr (confidence) fragment_confidence = expf(confidences[primitive_idx]);
                         }
                         density = effective_density<density_falloff>(density, t0, t1, leftover_q, leftover_z_min, leftover_z_max, ray_direction_view_z_rcp);
                         const float alpha = one_minus_exp(density * (t1 - t0));
                         premultiplied_color_alpha_tail += make_float4(color * alpha, alpha);
-                        if constexpr (confidence) premultiplied_confidence_tail += alpha * primitive_confidences[primitive_idx];
+                        if constexpr (confidence) premultiplied_confidence_tail += alpha * fragment_confidence;
                         transmittance_tail *= 1.0f - alpha;
                     }
                     else {
@@ -172,6 +179,8 @@ namespace fever::rasterization::kernels::hybrid {
                         float4 color_alpha = make_float4(collected_color[j], alpha);
                         float depth = 0.5f * (z_min + z_max);
                         uint primitive_idx = collected_primitive_indices[j];
+                        float fragment_confidence = 0.0f;
+                        if constexpr (confidence) fragment_confidence = collected_confidence[j];
                         if (depth < depths_core[n_core - 1]) {
                             #pragma unroll
                             for (int core_idx = 0; core_idx < n_core; ++core_idx) {
@@ -179,6 +188,7 @@ namespace fever::rasterization::kernels::hybrid {
                                     swap(depth, depths_core[core_idx]);
                                     swap(color_alpha, color_alphas_core[core_idx]);
                                     swap(primitive_idx, primitive_indices_core[core_idx]);
+                                    if constexpr (confidence) swap(fragment_confidence, confidences_core[core_idx]);
                                 }
                             }
                         }
@@ -186,7 +196,7 @@ namespace fever::rasterization::kernels::hybrid {
                         // blend leftover fragment into tail if it is valid
                         if (depth == __FLT_MAX__) continue;
                         premultiplied_color_alpha_tail += make_float4(color_alpha.x * color_alpha.w, color_alpha.y * color_alpha.w, color_alpha.z * color_alpha.w, color_alpha.w);
-                        if constexpr (confidence) premultiplied_confidence_tail += color_alpha.w * primitive_confidences[primitive_idx];
+                        if constexpr (confidence) premultiplied_confidence_tail += color_alpha.w * fragment_confidence;
                         transmittance_tail *= 1.0f - color_alpha.w;
                     }
                 }
@@ -316,7 +326,7 @@ namespace fever::rasterization::kernels::hybrid {
                     #pragma unroll
                     for (int k = 0; k < n_core; ++k) {
                         if (t0s_core[k] == __FLT_MAX__) continue; // empty slot
-                        confidence_pixel += pixel_grad_info_core_density_color[n_pixels * k + pixel_idx].w * primitive_confidences[pixel_primitive_indices_core[k * n_pixels + pixel_idx]];
+                        confidence_pixel += pixel_grad_info_core_density_color[n_pixels * k + pixel_idx].w * expf(confidences[pixel_primitive_indices_core[k * n_pixels + pixel_idx]]);
                     }
                 }
             }
@@ -331,7 +341,7 @@ namespace fever::rasterization::kernels::hybrid {
 
                     const float4 color_alpha = color_alphas_core[core_idx];
                     const float blending_weight = transmittance_core * color_alpha.w;
-                    if constexpr (confidence) confidence_pixel += blending_weight * primitive_confidences[primitive_idx];
+                    if constexpr (confidence) confidence_pixel += blending_weight * confidences_core[core_idx];
                     color_pixel_after -= blending_weight * make_float3(color_alpha);
                     transmittance_core *= 1.0f - color_alpha.w;
                     pixel_grad_info_core[core_idx * n_pixels + pixel_idx] = make_float4(
@@ -364,6 +374,7 @@ namespace fever::rasterization::kernels::hybrid {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_density,
+        const float* __restrict__ confidences,
         const float* __restrict__ grad_image,
         const float* __restrict__ grad_alphas,
         const float* __restrict__ grad_confidence_map,
@@ -727,7 +738,7 @@ namespace fever::rasterization::kernels::hybrid {
                     atomicAdd(&grad_position_view_abs[primitive_idx].y, dL_dposition_view_abs_accum.y);
                     atomicAdd(&grad_position_view_abs[primitive_idx].z, dL_dposition_view_abs_accum.z);
                 }
-                if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum);
+                if constexpr (confidence) atomicAdd(&grad_confidences[primitive_idx], dL_dconfidence_accum * expf(confidences[primitive_idx]));
                 if constexpr (impact) {
                     // relocation scores are non-negative, so their bit patterns order like signed integers
                     if (max_relocation_score > 0.0f) atomicMax(reinterpret_cast<int*>(&relocation_scores[primitive_idx]), __float_as_int(max_relocation_score));

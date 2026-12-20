@@ -33,6 +33,7 @@ namespace fever::rasterization {
     void Rasterizer::invalidate_appearance_kernels() {
         m_preprocess_forward_kernels.clear();
         m_preprocess_backward_kernels.clear();
+        m_residual_colors_kernel = nullptr;
         // the precomputed-colors kernels are appearance independent and stay cached
         m_params_jit = torch::Tensor();
     }
@@ -252,6 +253,17 @@ namespace fever::rasterization {
             kernel = std::make_unique<tcnn::CudaRtcKernel>(kernel_name("preprocess_backward", true, render_mode), assemble_rtc_source("preprocess_backward.cu", true, true, render_mode));
         }
         return kernel.get();
+    }
+
+    tcnn::CudaRtcKernel* Rasterizer::residual_colors_kernel() {
+        check_appearance_set();
+        if (m_appearance == AppearanceModel::Neural) check_residual_mlp();
+        if (m_residual_colors_kernel == nullptr) {
+            check_jit_support();
+            // the render mode only fixes tile tokens the kernel does not use
+            m_residual_colors_kernel = std::make_unique<tcnn::CudaRtcKernel>(kernel_name("residual_colors", false, RenderMode::GlobalSort), assemble_rtc_source("residual_colors.cu", false, false, RenderMode::GlobalSort));
+        }
+        return m_residual_colors_kernel.get();
     }
 
     bool Rasterizer::needs_mlp_outputs() const {

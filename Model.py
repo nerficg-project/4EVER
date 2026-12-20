@@ -16,7 +16,7 @@ from Methods.Base.Model import BaseModel
 from Cameras.utils import quaternion_to_rotation_matrix
 from Methods.FEVER.Appearance import create_appearance_model
 from Methods.FEVER.utils import EllipsoidalPointCloud
-from Methods.FEVER.FEVERCudaBackend import FusedAdam, initialize_density_falloff, update_3d_filter, add_noise
+from Methods.FEVER.FEVERCudaBackend import FusedAdam, initialize_density_falloff, update_3d_filter, add_noise, compute_color_initialization_targets
 from Optim.adam_utils import replace_param_group_data, prune_param_groups, extend_param_groups, sort_param_groups, reset_state
 from Optim.lr_utils import LRDecayPolicy
 from Optim.ppisp import PPISPWrapper
@@ -115,6 +115,11 @@ class Ellipsoids(torch.nn.Module):
     def confidences(self) -> torch.Tensor | None:
         """Returns the primitives' confidences (N, 1), if available."""
         return self._confidences.exp() if self._confidences is not None else None
+
+    @property
+    def raw_confidences(self) -> torch.Tensor | None:
+        """Returns the primitives' confidences in log space (N, 1), if available."""
+        return self._confidences
 
     @property
     def densification_info(self) -> torch.Tensor:
@@ -596,10 +601,6 @@ class Ellipsoids(torch.nn.Module):
             self._color_init_candidates = None
             self._filter_3d = None
 
-        # reset statistics
-        self.reset_densification_info(use_abs_grad=True)
-        self.reset_structural_errors()
-
     def color_init_candidates(self) -> torch.Tensor:
         """Returns the indices of the primitives that may await color initialization (cached until the next densification or sorting)."""
         if self._color_init_candidates is None:
@@ -611,21 +612,12 @@ class Ellipsoids(torch.nn.Module):
         """Sets the base colors of pending primitives seen small and in front of the camera to the ground truth colors at their projected centers."""
         if candidates.shape[0] == 0:
             return
-        camera = view.camera
-        placement_iterations = self._color_init_iterations[candidates]
-        means = self._means[candidates]
-        positions_view = means @ view.w2c[:3, :3].T + view.w2c[:3, 3]
-        depths = positions_view[:, 2]
-        x = positions_view[:, 0] / depths * camera.focal_x + camera.center_x
-        y = positions_view[:, 1] / depths * camera.focal_y + camera.center_y
-        radii = camera.focal_x * self._scales[candidates].amax(dim=1).exp() / TRUNCATION_SIGMA_3DGS / depths  # sigma of the equivalent Gaussian
-        initialize = (placement_iterations >= 0) & (self._densification_info[0, candidates] > visibility_counts) & (depths > 0.2) \
-            & (x >= 0.0) & (x <= camera.width) & (y >= 0.0) & (y <= camera.height) & (radii < 16.0)
-        grid = torch.stack([x / camera.width * 2.0 - 1.0, y / camera.height * 2.0 - 1.0], dim=-1)
-        rgbs = torch.nn.functional.grid_sample(rgb_gt[None], grid[None, None], mode='bilinear', align_corners=False)[0, :, 0].T
-        self.appearance.initialize_colors(candidates, initialize, means, view.position, rgbs)
-        expired = initialize | (iteration - placement_iterations >= n_iterations)
-        self._color_init_iterations[candidates] = placement_iterations.masked_fill(expired, -1)
+        # initialized and expired candidates stop pending
+        initialize, rgbs = compute_color_initialization_targets(
+            candidates, self._densification_info[0, candidates] > visibility_counts, self._means, self._scales, self._color_init_iterations, view.w2c, rgb_gt,
+            view.camera.focal_x, view.camera.focal_y, view.camera.center_x, view.camera.center_y, iteration, n_iterations,
+        )
+        self.appearance.initialize_colors(candidates, initialize, self._means, view.position, rgbs)
 
     def apply_morton_ordering(self) -> None:
         """Applies Morton ordering to the primitives."""

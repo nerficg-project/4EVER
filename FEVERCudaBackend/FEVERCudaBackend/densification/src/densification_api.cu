@@ -1,45 +1,241 @@
 #include "densification_api.h"
-#include "mcmc.h"
 #include "densification_config.h"
 #include "helper_math.h"
 #include "torch_utils.h"
+#include "utils.h"
 #include <ATen/cuda/CUDAContext.h>
 #include <ATen/cuda/CUDAGeneratorImpl.h>
 #include <c10/cuda/CUDAGuard.h>
+#include <curand_philox4x32_x.h>
 #include <mutex>
+#include <tuple>
 #include <cstdint>
 
-void
-fever::densification::add_noise_wrapper(
-    const torch::Tensor& raw_scales,
-    const torch::Tensor& raw_rotations,
-    const torch::Tensor& raw_opacities,
-    torch::Tensor& means,
-    const float current_lr)
-{
-    const at::cuda::CUDAGuard device_guard(means.device());
+namespace fever::densification {
 
-    // tensors must be contiguous CUDA float tensors
-    CHECK_INPUT(config::debug, raw_scales, "raw_scales");
-    CHECK_INPUT(config::debug, raw_rotations, "raw_rotations");
-    CHECK_INPUT(config::debug, raw_opacities, "raw_opacities");
-    CHECK_INPUT(config::debug, means, "means");
+    struct mat3x3 {
+        float m11, m12, m13;
+        float m21, m22, m23;
+        float m31, m32, m33;
+    };
 
-    // draw philox seed and offset from torch's cuda generator
-    auto* generator = at::check_generator<at::CUDAGeneratorImpl>(at::cuda::detail::getDefaultCUDAGenerator());
-    std::lock_guard<std::mutex> lock(generator->mutex_);
-    const auto [seed, offset] = generator->philox_engine_inputs(4);
+    struct __align__(8) mat3x3_triu {
+        float m11, m12, m13, m22, m23, m33;
+    };
 
-    add_noise(
-        reinterpret_cast<float3*>(raw_scales.data_ptr<float>()),
-        reinterpret_cast<float4*>(raw_rotations.data_ptr<float>()),
-        raw_opacities.data_ptr<float>(),
-        reinterpret_cast<float3*>(means.data_ptr<float>()),
-        raw_scales.size(0),
-        current_lr,
-        seed,
-        offset,
-        at::cuda::getCurrentCUDAStream()
-    );
+    // box-muller transform of two uniformly distributed 32-bit integers into two standard normal samples
+    __device__ inline float2 box_muller(const uint bits_u, const uint bits_v) {
+        const float u = fmaf(static_cast<float>(bits_u), 2.3283064e-10f, 1.1641532e-10f); // (0, 1]
+        const float radius = sqrtf(-2.0f * logf(u));
+        float s, c;
+        sincosf(static_cast<float>(bits_v) * 1.4629181e-9f, &s, &c); // [0, 2pi]
+        return make_float2(radius * c, radius * s);
+    }
+
+    __global__ void add_noise_cu(
+        const float3* __restrict__ raw_scales,
+        const float4* __restrict__ raw_rotations,
+        const float* __restrict__ raw_opacities,
+        float3* __restrict__ means,
+        const uint n_primitives,
+        const float current_lr,
+        const uint64_t seed,
+        const uint64_t offset)
+    {
+        const uint primitive_idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if (primitive_idx >= n_primitives) return;
+
+        // compute 3d covariance from scale and rotation
+        const float3 raw_scale = raw_scales[primitive_idx];
+        const float3 variance = expf(2.0f * raw_scale);
+        const float4 raw_rotation = raw_rotations[primitive_idx];
+        auto [r, x, y, z] = raw_rotation;
+        const float xx = x * x, yy = y * y, zz = z * z;
+        const float xy = x * y, xz = x * z, yz = y * z;
+        const float rx = r * x, ry = r * y, rz = r * z;
+        const float norm_sq = r * r + xx + yy + zz;
+        if (norm_sq < 1e-8f) return;
+        const float norm_sq_rcp = 1.0f / norm_sq;
+        const mat3x3 R = {
+            1.0f - 2.0f * (yy + zz) * norm_sq_rcp, 2.0f * (xy - rz) * norm_sq_rcp, 2.0f * (xz + ry) * norm_sq_rcp,
+            2.0f * (xy + rz) * norm_sq_rcp, 1.0f - 2.0f * (xx + zz) * norm_sq_rcp, 2.0f * (yz - rx) * norm_sq_rcp,
+            2.0f * (xz - ry) * norm_sq_rcp, 2.0f * (yz + rx) * norm_sq_rcp, 1.0f - 2.0f * (xx + yy) * norm_sq_rcp
+        };
+        const mat3x3 RSS = {
+            R.m11 * variance.x, R.m12 * variance.y, R.m13 * variance.z,
+            R.m21 * variance.x, R.m22 * variance.y, R.m23 * variance.z,
+            R.m31 * variance.x, R.m32 * variance.y, R.m33 * variance.z
+        };
+        const mat3x3_triu cov3d {
+            RSS.m11 * R.m11 + RSS.m12 * R.m12 + RSS.m13 * R.m13,
+            RSS.m11 * R.m21 + RSS.m12 * R.m22 + RSS.m13 * R.m23,
+            RSS.m11 * R.m31 + RSS.m12 * R.m32 + RSS.m13 * R.m33,
+            RSS.m21 * R.m21 + RSS.m22 * R.m22 + RSS.m23 * R.m23,
+            RSS.m21 * R.m31 + RSS.m22 * R.m32 + RSS.m23 * R.m33,
+            RSS.m31 * R.m31 + RSS.m32 * R.m32 + RSS.m33 * R.m33,
+        };
+
+        // sample noise using one philox evaluation per primitive
+        const uint64_t counter = offset / 4;
+        const uint4 bits = curand_Philox4x32_10(
+            make_uint4(static_cast<uint>(counter), static_cast<uint>(counter >> 32), primitive_idx, 0u),
+            make_uint2(static_cast<uint>(seed), static_cast<uint>(seed >> 32))
+        );
+        const float2 noise_xy = box_muller(bits.x, bits.y);
+        const float3 noise = make_float3(noise_xy.x, noise_xy.y, box_muller(bits.z, bits.w).x);
+
+        // transform noise
+        const float3 transformed_noise = make_float3(
+            dot(make_float3(cov3d.m11, cov3d.m12, cov3d.m13), noise),
+            dot(make_float3(cov3d.m12, cov3d.m22, cov3d.m23), noise),
+            dot(make_float3(cov3d.m13, cov3d.m23, cov3d.m33), noise)
+        );
+
+        // compute opacity-based noise scaling factor
+        const float raw_opacity = raw_opacities[primitive_idx];
+        const float opacity = -expm1f(-expf(raw_opacity));
+        const float op_sigmoid = 1.0f / (1.0f + expf(100.0f * opacity - 0.5f));
+        const float noise_factor = current_lr * op_sigmoid;
+
+        // add noise to mean
+        means[primitive_idx] += noise_factor * transformed_noise;
+    }
+
+    __global__ void color_initialization_targets_cu(
+        const int64_t* __restrict__ candidates,
+        const bool* __restrict__ visible,
+        const float3* __restrict__ means,
+        const float3* __restrict__ raw_scales,
+        int* __restrict__ color_init_iterations,
+        const float4* __restrict__ w2c,
+        const float* __restrict__ rgb_gt,
+        bool* __restrict__ initialize,
+        float3* __restrict__ rgbs,
+        const float focal_x,
+        const float focal_y,
+        const float center_x,
+        const float center_y,
+        const int iteration,
+        const int n_iterations,
+        const int width,
+        const int height,
+        const uint n_candidates)
+    {
+        const uint candidate_idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if (candidate_idx >= n_candidates) return;
+        const int64_t primitive_idx = candidates[candidate_idx];
+
+        // projected center and sigma of the equivalent Gaussian in pixels
+        const float3 mean = means[primitive_idx];
+        const float4 M1 = w2c[0], M2 = w2c[1], M3 = w2c[2];
+        const float depth = dot(make_float3(M3), mean) + M3.w;
+        const float x = (dot(make_float3(M1), mean) + M1.w) / depth * focal_x + center_x;
+        const float y = (dot(make_float3(M2), mean) + M2.w) / depth * focal_y + center_y;
+        const float3 raw_scale = raw_scales[primitive_idx];
+        const float radius = focal_x * expf(fmaxf(raw_scale.x, fmaxf(raw_scale.y, raw_scale.z))) / config::truncation_sigma_3dgs / depth;
+        const int placement_iteration = color_init_iterations[primitive_idx];
+        const bool initialized = placement_iteration >= 0 && visible[candidate_idx] && depth > config::color_initialization_min_depth && x >= 0.0f && x <= width && y >= 0.0f && y <= height && radius < config::color_initialization_max_radius;
+        initialize[candidate_idx] = initialized;
+        if (initialized || iteration - placement_iteration >= n_iterations) color_init_iterations[primitive_idx] = -1; // stop pending
+
+        // ground truth color at the projected center, bilinear with zeros outside the image (pixel centers at +0.5)
+        float3 rgb = make_float3(0.0f);
+        if (initialized) {
+            const float pixel_x = x - 0.5f, pixel_y = y - 0.5f;
+            const int x0 = __float2int_rd(pixel_x), y0 = __float2int_rd(pixel_y);
+            const float weight_x = pixel_x - x0, weight_y = pixel_y - y0;
+            const int n_pixels = width * height;
+            for (int corner = 0; corner < 4; ++corner) {
+                const int corner_x = x0 + corner % 2, corner_y = y0 + corner / 2;
+                if (corner_x < 0 || corner_x >= width || corner_y < 0 || corner_y >= height) continue;
+                const int pixel_idx = corner_y * width + corner_x;
+                const float weight = (corner % 2 ? weight_x : 1.0f - weight_x) * (corner / 2 ? weight_y : 1.0f - weight_y);
+                rgb += weight * make_float3(rgb_gt[pixel_idx], rgb_gt[n_pixels + pixel_idx], rgb_gt[2 * n_pixels + pixel_idx]);
+            }
+        }
+        rgbs[candidate_idx] = rgb;
+    }
+
+    void
+    add_noise_wrapper(
+        const torch::Tensor& raw_scales,
+        const torch::Tensor& raw_rotations,
+        const torch::Tensor& raw_opacities,
+        torch::Tensor& means,
+        const float current_lr)
+    {
+        const at::cuda::CUDAGuard device_guard(means.device());
+
+        // tensors must be contiguous CUDA float tensors
+        CHECK_INPUT(config::debug, raw_scales, "raw_scales");
+        CHECK_INPUT(config::debug, raw_rotations, "raw_rotations");
+        CHECK_INPUT(config::debug, raw_opacities, "raw_opacities");
+        CHECK_INPUT(config::debug, means, "means");
+
+        // draw philox seed and offset from torch's cuda generator
+        auto* generator = at::check_generator<at::CUDAGeneratorImpl>(at::cuda::detail::getDefaultCUDAGenerator());
+        std::lock_guard<std::mutex> lock(generator->mutex_);
+        const auto [seed, offset] = generator->philox_engine_inputs(4);
+
+        const int n_primitives = raw_scales.size(0);
+        add_noise_cu<<<div_round_up(n_primitives, config::block_size_add_noise), config::block_size_add_noise, 0, at::cuda::getCurrentCUDAStream()>>>(
+            reinterpret_cast<float3*>(raw_scales.data_ptr<float>()),
+            reinterpret_cast<float4*>(raw_rotations.data_ptr<float>()),
+            raw_opacities.data_ptr<float>(),
+            reinterpret_cast<float3*>(means.data_ptr<float>()),
+            n_primitives,
+            current_lr,
+            seed,
+            offset
+        );
+        CHECK_CUDA(config::debug, "add_noise")
+    }
+
+    std::tuple<torch::Tensor, torch::Tensor>
+    color_initialization_targets_wrapper(
+        const torch::Tensor& candidates,
+        const torch::Tensor& visible,
+        const torch::Tensor& means,
+        const torch::Tensor& raw_scales,
+        torch::Tensor& color_init_iterations,
+        const torch::Tensor& w2c,
+        const torch::Tensor& rgb_gt,
+        const float focal_x,
+        const float focal_y,
+        const float center_x,
+        const float center_y,
+        const int iteration,
+        const int n_iterations)
+    {
+        const at::cuda::CUDAGuard device_guard(means.device());
+
+        const int n_candidates = candidates.size(0);
+        torch::Tensor initialize = torch::empty({n_candidates}, torch::TensorOptions().dtype(torch::kBool).device(torch::kCUDA));
+        torch::Tensor rgbs = torch::empty({n_candidates, 3}, torch::TensorOptions().dtype(torch::kFloat).device(torch::kCUDA));
+
+        color_initialization_targets_cu<<<div_round_up(n_candidates, config::block_size_color_initialization_targets), config::block_size_color_initialization_targets, 0, at::cuda::getCurrentCUDAStream()>>>(
+            candidates.contiguous().data_ptr<int64_t>(),
+            visible.contiguous().data_ptr<bool>(),
+            reinterpret_cast<float3*>(means.contiguous().data_ptr<float>()),
+            reinterpret_cast<float3*>(raw_scales.contiguous().data_ptr<float>()),
+            color_init_iterations.data_ptr<int>(),
+            reinterpret_cast<float4*>(w2c.contiguous().data_ptr<float>()),
+            rgb_gt.contiguous().data_ptr<float>(),
+            initialize.data_ptr<bool>(),
+            reinterpret_cast<float3*>(rgbs.data_ptr<float>()),
+            focal_x,
+            focal_y,
+            center_x,
+            center_y,
+            iteration,
+            n_iterations,
+            rgb_gt.size(2),
+            rgb_gt.size(1),
+            n_candidates
+        );
+        CHECK_CUDA(config::debug, "compute_color_initialization_targets")
+
+        return {initialize, rgbs};
+    }
 
 }

@@ -11,3 +11,23 @@ def add_noise(
     current_lr: float,
 ) -> None:
     _C.add_noise(raw_scales, raw_rotations, raw_opacities, means, current_lr)
+
+
+def compute_color_initialization_targets(
+    candidates: torch.Tensor,
+    visible: torch.Tensor,
+    means: torch.Tensor,
+    raw_scales: torch.Tensor,
+    color_init_iterations: torch.Tensor,
+    w2c: torch.Tensor,
+    rgb_gt: torch.Tensor,
+    focal_x: float,
+    focal_y: float,
+    center_x: float,
+    center_y: float,
+    iteration: int,
+    n_iterations: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    return _C.compute_color_initialization_targets(
+        candidates, visible, means, raw_scales, color_init_iterations, w2c, rgb_gt, focal_x, focal_y, center_x, center_y, iteration, n_iterations,
+    )
