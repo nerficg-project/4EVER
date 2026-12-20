@@ -67,6 +67,8 @@ from Optim.Samplers.TorchLoader import get_batch_iterator, get_torch_dataloader
         COLOR_VARIANCE_START_ITERATION=20_000,  # start of the color variance loss (SteadySplats, https://arxiv.org/abs/2610.05576)
         DISTORTION_S_SCALE=10000.0,  # zip-NeRF power-transform scale mapping ray t to the bounded distortion coordinate
         DISTORTION_NORMALIZE=True,  # normalize core weights inside the loss (removes the shrink-the-core incentive of the raw loss)
+        LAMBDA_CONFIDENCE_REGULARIZATION=0.075,  # weight for the confidence regularization
+        LAMBDA_ALPHA_REGULARIZATION=0.001,  # only active with the background model (MODEL.USE_ENVMAP)
     ),
     OPTIMIZER=Framework.ConfigParameterList(
         LEARNING_RATE_MEANS_INIT=0.00016,
