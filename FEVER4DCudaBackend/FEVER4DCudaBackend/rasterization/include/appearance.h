@@ -58,6 +58,8 @@ namespace fever4d::rasterization {
         tcnn::CudaRtcKernel* preprocess_backward_kernel(const RenderMode render_mode);
         tcnn::CudaRtcKernel* precomputed_forward_kernel(const RenderMode render_mode);
         tcnn::CudaRtcKernel* precomputed_backward_kernel(const RenderMode render_mode);
+        // lazily built jit-compiled residual colors kernel of the configured appearance model (render mode independent)
+        tcnn::CudaRtcKernel* residual_colors_kernel();
 
         // fused mlp only
         bool needs_mlp_outputs() const;
@@ -90,6 +92,7 @@ namespace fever4d::rasterization {
         std::map<RenderMode, std::unique_ptr<tcnn::CudaRtcKernel>> m_preprocess_backward_kernels;
         std::map<RenderMode, std::unique_ptr<tcnn::CudaRtcKernel>> m_precomputed_forward_kernels;
         std::map<RenderMode, std::unique_ptr<tcnn::CudaRtcKernel>> m_precomputed_backward_kernels;
+        std::unique_ptr<tcnn::CudaRtcKernel> m_residual_colors_kernel;
 
         void check_appearance_set() const;
         void check_residual_mlp() const;

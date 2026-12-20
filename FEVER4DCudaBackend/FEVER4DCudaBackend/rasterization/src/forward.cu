@@ -23,11 +23,11 @@ namespace {
         const uint* instance_primitive_indices,
         const dim3& grid,
         const dim3& block,
+        const float* confidences,
         float* image,
         float* alpha,
         float* distortion,
         float* color_variance,
-        const float* confidences,
         float* confidence_map,
         const int n_tiles,
         const int n_instances,
@@ -124,9 +124,9 @@ namespace {
         const uint* instance_primitive_indices,
         const dim3& grid,
         const dim3& block,
+        const float* confidences,
         float* image,
         float* alpha,
-        const float* confidences,
         float* confidence_map,
         const int width,
         const int height,
@@ -336,11 +336,11 @@ std::tuple<int, int, int> fever4d::rasterization::forward(
         tile_buffers, \
         grid, \
         block, \
+        confidences, \
         image, \
         alpha, \
         distortion, \
         color_variance, \
-        confidences, \
         confidence_map, \
         stream, \
         n_primitives_to_process, \
@@ -376,11 +376,11 @@ void fever4d::rasterization::diff_rasterize(
     TileBuffers& tile_buffers,
     const dim3& grid,
     const dim3& block,
+    const float* confidences,
     float* image,
     float* alpha,
     float* distortion,
     float* color_variance,
-    const float* confidences,
     float* confidence_map,
     const cudaStream_t stream,
     const int n_primitives_to_process,
@@ -456,13 +456,13 @@ void fever4d::rasterization::diff_rasterize(
 
     const uint* instance_primitive_indices = instance_buffers.primitive_indices.Current();
     #define BLEND_SORTED_ARGS \
-        resize_blend_buffers, primitive_buffers, tile_buffers, instance_primitive_indices, grid, block, \
-        image, alpha, distortion, color_variance, confidences, confidence_map, \
+        resize_blend_buffers, primitive_buffers, tile_buffers, instance_primitive_indices, grid, block, confidences, \
+        image, alpha, distortion, color_variance, confidence_map, \
         n_tiles, n_instances, width, height, focal_x, focal_y, center_x, center_y, near_plane, far_plane, \
         distortion_s_scale, distortion_normalize, n_buckets, stream
     #define BLEND_HYBRID_ARGS \
-        resize_blend_buffers, primitive_buffers, tile_buffers, instance_primitive_indices, grid, block, \
-        image, alpha, confidences, confidence_map, \
+        resize_blend_buffers, primitive_buffers, tile_buffers, instance_primitive_indices, grid, block, confidences, \
+        image, alpha, confidence_map, \
         width, height, focal_x, focal_y, center_x, center_y, near_plane, far_plane, stream
     with_density_falloff(density_falloff, [&](auto falloff) {
         constexpr DensityFalloff f = decltype(falloff)::value;

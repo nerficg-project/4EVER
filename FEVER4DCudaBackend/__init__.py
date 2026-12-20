@@ -11,15 +11,15 @@ __install_command__ = [
 ]
 
 try:
-    from .FEVER4DCudaBackend.torch_bindings.rasterization import diff_rasterize, rasterize, RasterizerSettings, initialize_appearance, initialize_density_falloff, initialize_residual_mlp
+    from .FEVER4DCudaBackend.torch_bindings.rasterization import diff_rasterize, rasterize, RasterizerSettings, initialize_appearance, initialize_density_falloff, initialize_residual_mlp, compute_residual_colors
     from .FEVER4DCudaBackend.torch_bindings.adam import FusedAdam, ObservationClock
     from .FEVER4DCudaBackend.torch_bindings.filter3d import update_3d_filter
-    from .FEVER4DCudaBackend.torch_bindings.densification import compute_dead_mask
+    from .FEVER4DCudaBackend.torch_bindings.densification import compute_dead_mask, compute_color_initialization_targets
     __all__ = [
-        'diff_rasterize', 'rasterize', 'RasterizerSettings', 'initialize_appearance', 'initialize_density_falloff', 'initialize_residual_mlp',
+        'diff_rasterize', 'rasterize', 'RasterizerSettings', 'initialize_appearance', 'initialize_density_falloff', 'initialize_residual_mlp', 'compute_residual_colors',
         'FusedAdam', 'ObservationClock',
         'update_3d_filter',
-        'compute_dead_mask',
+        'compute_dead_mask', 'compute_color_initialization_targets',
     ]
     # set up jit runtime compilation
     import os

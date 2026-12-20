@@ -105,11 +105,12 @@ class FEVER4DRenderer(BaseRenderer):
         update_densification_info: bool,
         bg_color: torch.Tensor,
         structural_error_map: torch.Tensor | None = None,
+        render_confidence: bool = False,
         render_color_variance: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, torch.Tensor]:
         """Renders an image for a given view. Returns (image, alpha, distortion, confidence, color_variance, densification_info); the per-pixel
-        mip-NeRF 360 distortion map is None unless RENDER_MODE 3 or 4 with distortion_s_scale > 0, the confidence map is None without confidences,
-        and the color variance map is None unless requested."""
+        mip-NeRF 360 distortion map is None unless RENDER_MODE 3 or 4 with distortion_s_scale > 0, the confidence map is None unless requested
+        and available, and the color variance map is None unless requested."""
         densification_info = torch.zeros_like(self.model.primitives.densification_info) if update_densification_info else torch.empty(0)
         image, alpha, distortion, confidence, color_variance = diff_rasterize(
             **self._geometry_inputs(),
@@ -120,7 +121,7 @@ class FEVER4DRenderer(BaseRenderer):
                 self.model.primitives.distortion_s_scale if self.RENDER_MODE in (3, 4) else 0.0, self.model.primitives.distortion_normalize,
                 render_color_variance,
             ),
-            confidences=self.model.primitives.confidences,
+            confidences=self.model.primitives.raw_confidences if render_confidence else None,
             relocation_scores=self.model.primitives.relocation_scores if structural_error_map is not None else None,
             structural_errors=self.model.primitives.structural_errors if structural_error_map is not None else None,
             structural_error_map=structural_error_map,
@@ -150,7 +151,7 @@ class FEVER4DRenderer(BaseRenderer):
             bg_color=view.camera.background_color if background_model is None else torch.zeros_like(view.camera.background_color),
             to_chw=to_chw or postprocess,
             clamp_output=not postprocess,
-            confidences=self.model.primitives.confidences,
+            confidences=self.model.primitives.raw_confidences if self.RENDER_EXTRAS else None,
             render_extras=self.RENDER_EXTRAS,
         )
         if background_model is not None:

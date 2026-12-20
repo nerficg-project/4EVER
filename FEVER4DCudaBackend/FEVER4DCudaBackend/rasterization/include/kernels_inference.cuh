@@ -103,7 +103,7 @@ namespace fever4d::rasterization::kernels::inference {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_density,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         const float3* __restrict__ primitive_motion,
         const float3* __restrict__ bg_color,
         float* __restrict__ image,
@@ -238,7 +238,7 @@ namespace fever4d::rasterization::kernels::inference {
                     }
                     if constexpr (extras) {
                         extras_core[core_idx] = make_float3(
-                            primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f,
+                            confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f,
                             0.5f * (t0s_core[core_idx] + t1s_core[core_idx]) / ray_direction_view_z_rcp,
                             0.0f
                         );
@@ -290,7 +290,7 @@ namespace fever4d::rasterization::kernels::inference {
                 );
                 collected_color_density[thread_rank] = primitive_color_density[primitive_idx];
                 if constexpr (extras) {
-                    collected_confidence[thread_rank] = primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f;
+                    collected_confidence[thread_rank] = confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f;
                     collected_motion[thread_rank] = primitive_motion[primitive_idx];
                 }
             }
@@ -358,7 +358,7 @@ namespace fever4d::rasterization::kernels::inference {
         const float4* __restrict__ primitive_MT2,
         const float4* __restrict__ primitive_MT3,
         const float4* __restrict__ primitive_color_density,
-        const float* __restrict__ primitive_confidences,
+        const float* __restrict__ confidences,
         const float3* __restrict__ primitive_motion,
         const float3* __restrict__ bg_color,
         float* __restrict__ image,
@@ -401,6 +401,8 @@ namespace fever4d::rasterization::kernels::inference {
         __shared__ float4 collected_MT2[traits::block_size_blend];
         __shared__ float4 collected_MT3[traits::block_size_blend];
         __shared__ float4 collected_color_density[traits::block_size_blend];
+        __shared__ float collected_confidence[extras ? traits::block_size_blend : 1];
+        __shared__ float3 collected_motion[extras ? traits::block_size_blend : 1];
 
         float transmittance_tail = 1.0f;
         float4 premultiplied_color_alpha_tail = make_float4(0.0f);
@@ -431,6 +433,10 @@ namespace fever4d::rasterization::kernels::inference {
                 collected_MT2[thread_rank] = primitive_MT2[primitive_idx];
                 collected_MT3[thread_rank] = primitive_MT3[primitive_idx];
                 collected_color_density[thread_rank] = primitive_color_density[primitive_idx];
+                if constexpr (extras) {
+                    collected_confidence[thread_rank] = confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f;
+                    collected_motion[thread_rank] = primitive_motion[primitive_idx];
+                }
             }
             block.sync();
             if (!inside) continue;
@@ -458,19 +464,26 @@ namespace fever4d::rasterization::kernels::inference {
                     }
                     // blend the leftover fragment into the tail if it is valid; an evicted core fragment is re-fetched
                     if (t0 == __FLT_MAX__) continue;
+                    float fragment_confidence = 0.0f;
+                    float3 fragment_motion = make_float3(0.0f);
+                    if constexpr (extras) {
+                        fragment_confidence = collected_confidence[j];
+                        fragment_motion = collected_motion[j];
+                    }
                     if (primitive_idx != collected_primitive_indices[j]) {
                         if (!intersect_primitive(primitive_MT1[primitive_idx], primitive_MT2[primitive_idx], primitive_MT3[primitive_idx], u, v, z_min, z_max, q)) continue;
                         t1 = fminf(z_max, far_plane) * ray_direction_view_z_rcp;
                         color_density = primitive_color_density[primitive_idx];
+                        if constexpr (extras) {
+                            fragment_confidence = confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f;
+                            fragment_motion = primitive_motion[primitive_idx];
+                        }
                     }
                     const float alpha = one_minus_exp(effective_density<density_falloff>(color_density.w, t0, t1, q, z_min, z_max, ray_direction_view_z_rcp) * (t1 - t0));
                     premultiplied_color_alpha_tail += make_float4(make_float3(color_density) * alpha, alpha);
                     if constexpr (extras) {
-                        premultiplied_extras_tail += alpha * make_float2(
-                            primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f,
-                            0.5f * (t0 + t1) / ray_direction_view_z_rcp
-                        );
-                        premultiplied_motion_tail += alpha * primitive_motion[primitive_idx];
+                        premultiplied_extras_tail += alpha * make_float2(fragment_confidence, 0.5f * (t0 + t1) / ray_direction_view_z_rcp);
+                        premultiplied_motion_tail += alpha * fragment_motion;
                     }
                     transmittance_tail *= 1.0f - alpha;
                 }
@@ -482,9 +495,8 @@ namespace fever4d::rasterization::kernels::inference {
                     __half2 fragment_confidence_speed = __float2half2_rn(0.0f);
                     __half2 fragment_flow = __float2half2_rn(0.0f);
                     if constexpr (extras) {
-                        const float3 motion = primitive_motion[collected_primitive_indices[j]];
-                        const float confidence = primitive_confidences != nullptr ? primitive_confidences[collected_primitive_indices[j]] : 0.0f;
-                        fragment_confidence_speed = __floats2half2_rn(confidence, motion.x);
+                        const float3 motion = collected_motion[j];
+                        fragment_confidence_speed = __floats2half2_rn(collected_confidence[j], motion.x);
                         fragment_flow = __floats2half2_rn(motion.y, motion.z);
                     }
                     float depth = 0.5f * (z_min + z_max);
@@ -556,7 +568,7 @@ namespace fever4d::rasterization::kernels::inference {
                 }
                 if constexpr (extras) {
                     extras_core_overlap[core_idx] = make_float3(
-                        primitive_confidences != nullptr ? primitive_confidences[primitive_idx] : 0.0f,
+                        confidences != nullptr ? expf(confidences[primitive_idx]) : 0.0f,
                         0.5f * (depths_core[core_idx] + t1s_core[core_idx]) / ray_direction_view_z_rcp,
                         0.0f
                     );

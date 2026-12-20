@@ -1,6 +1,7 @@
 #pragma once
 
 #include <torch/extension.h>
+#include <tuple>
 
 namespace fever4d::densification {
 
@@ -14,5 +15,26 @@ namespace fever4d::densification {
         const torch::Tensor& camera_centers,
         const float raw_opacity_threshold,
         const float min_camera_distance);
+
+    std::tuple<torch::Tensor, torch::Tensor>
+    color_initialization_targets_wrapper(
+        const torch::Tensor& candidates,
+        const torch::Tensor& visible,
+        const torch::Tensor& spatial_means,
+        const torch::Tensor& temporal_means,
+        const torch::Tensor& raw_spatial_scales,
+        const torch::Tensor& raw_temporal_scales,
+        const torch::Tensor& raw_left_isoclinic_rotations,
+        const torch::Tensor& raw_right_isoclinic_rotations,
+        torch::Tensor& color_init_iterations,
+        const torch::Tensor& w2c,
+        const torch::Tensor& rgb_gt,
+        const float focal_x,
+        const float focal_y,
+        const float center_x,
+        const float center_y,
+        const float timestamp,
+        const int iteration,
+        const int n_iterations);
 
 }
