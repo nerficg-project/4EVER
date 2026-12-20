@@ -135,6 +135,8 @@ TRAINING:
         LAMBDA_OPACITY_REGULARIZATION: 0.0  # should be set to 0.0 when using ADC
         LAMBDA_SCALE_REGULARIZATION: 0.0  # should be set to 0.0 when using ADC
         REGULARIZATION_END_ITERATION: 25_000  # end of the opacity and scale regularization
+        LAMBDA_CONFIDENCE_REGULARIZATION: 0.075  # weight for the confidence regularization
+        LAMBDA_ALPHA_REGULARIZATION: 0.001  # only active with the background model (MODEL.USE_ENVMAP)
     OPTIMIZER:
         LEARNING_RATE_MEANS_INIT: 0.00016
         LEARNING_RATE_MEANS_FINAL: 1.6e-06

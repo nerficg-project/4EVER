@@ -64,6 +64,8 @@ from Optim.Samplers.TorchLoader import get_batch_iterator, get_torch_dataloader
         LAMBDA_OPACITY_REGULARIZATION=0.01,  # should be set to 0.0 when using ADC
         LAMBDA_SCALE_REGULARIZATION=0.01,  # should be set to 0.0 when using ADC
         REGULARIZATION_END_ITERATION=25_000,  # end of the opacity and scale regularization
+        LAMBDA_CONFIDENCE_REGULARIZATION=0.075,  # weight for the confidence regularization
+        LAMBDA_ALPHA_REGULARIZATION=0.001,  # only active with the background model (MODEL.USE_ENVMAP)
     ),
     OPTIMIZER=Framework.ConfigParameterList(
         LEARNING_RATE_MEANS_INIT=0.00016,
