@@ -5,9 +5,8 @@ import torchmetrics
 
 from Framework import ConfigParameterList
 from Optim.Losses.Base import BaseLoss
-from Optim.Losses.DSSIM import fused_dssim
-from Thirdparty.FusedSSIM import FusedSSIMMap
 from Methods.FasterHTGS.Model import FasterHTGSModel
+from CudaUtils.GaussianSplattingLoss import gaussian_splatting_loss
 
 
 def alpha_regularization(input: torch.Tensor | None) -> torch.Tensor | float:
@@ -17,25 +16,13 @@ def alpha_regularization(input: torch.Tensor | None) -> torch.Tensor | float:
     return (-x * torch.log(x)).mean()
 
 
-def per_pixel_color_losses(input: torch.Tensor, target: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns the per-pixel L1 and DSSIM maps (3, H, W)."""
-    l1_map = torch.nn.functional.l1_loss(input, target, reduction='none')
-    dssim_map = 1.0 - FusedSSIMMap.apply(0.01 ** 2, 0.03 ** 2, input[None].contiguous(), target[None], 'same', True)[0]
-    return l1_map, dssim_map
-
-
 class FasterHTGSLoss(BaseLoss):
     def __init__(self, loss_config: ConfigParameterList, model: FasterHTGSModel) -> None:
         super().__init__()
-        # with learned confidences, the per-pixel color losses are weighted by the rendered confidence map
-        self.per_pixel = model.gaussians.confidences is not None
-        if self.per_pixel:
-            self.add_loss_metric('L1_Color', torch.mean, loss_config.LAMBDA_L1)
-            self.add_loss_metric('DSSIM_Color', torch.mean, loss_config.LAMBDA_DSSIM)
+        self.add_loss_metric('L1_Color', lambda l1: l1, loss_config.LAMBDA_L1)
+        self.add_loss_metric('DSSIM_Color', lambda dssim: dssim, loss_config.LAMBDA_DSSIM)
+        if model.gaussians.confidences is not None:
             self.add_loss_metric('CONFIDENCE_REGULARIZATION', torch.mean, 0.075)
-        else:
-            self.add_loss_metric('L1_Color', torch.nn.functional.l1_loss, loss_config.LAMBDA_L1)
-            self.add_loss_metric('DSSIM_Color', fused_dssim, loss_config.LAMBDA_DSSIM)
         self.add_loss_metric('OPACITY_REGULARIZATION', model.gaussians.opacity_regularization_loss, loss_config.LAMBDA_OPACITY_REGULARIZATION)
         self.add_loss_metric('SCALE_REGULARIZATION', model.gaussians.scale_regularization_loss, loss_config.LAMBDA_SCALE_REGULARIZATION)
         if model.background_model is None:
@@ -57,27 +44,15 @@ class FasterHTGSLoss(BaseLoss):
         structural_error_map: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """A given confidence map weights the color loss, a given structural error map is filled with the per-pixel DSSIM."""
-        if self.per_pixel:
-            l1_map, dssim_map = per_pixel_color_losses(input, target)
-            if structural_error_map is not None:
-                structural_error_map.copy_(dssim_map.detach().mean(dim=0).clamp_min(0.0))
-            confidence_regularization = torch.zeros(1)
-            if confidence is not None:
-                confidence = confidence.clamp(1e-3, 5.0)
-                l1_map = l1_map * confidence
-                dssim_map = dssim_map * confidence
-                confidence_regularization = -confidence.log()
-            color_configurations = {
-                'L1_Color': {'input': l1_map},
-                'DSSIM_Color': {'input': dssim_map},
-                'CONFIDENCE_REGULARIZATION': {'input': confidence_regularization},
-            }
-        else:
-            color_configurations = {
-                'L1_Color': {'input': input, 'target': target},
-                'DSSIM_Color': {'input': input, 'target': target},
-            }
-        return super().forward(color_configurations | {
+        confidence_regularization = torch.zeros(1)
+        if confidence is not None:
+            confidence = confidence.clamp(1e-3, 5.0)
+            confidence_regularization = -confidence.log()
+        l1, dssim = gaussian_splatting_loss(input, target, confidence, dssim_map=structural_error_map)
+        return super().forward({
+            'L1_Color': {'l1': l1},
+            'DSSIM_Color': {'dssim': dssim},
+            'CONFIDENCE_REGULARIZATION': {'input': confidence_regularization},
             'ALPHA_REGULARIZATION': {'input': alpha},
             'OPACITY_REGULARIZATION': {},
             'SCALE_REGULARIZATION': {},
