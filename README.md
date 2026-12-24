@@ -117,7 +117,7 @@ This repository builds on our own [Faster-GS](https://fhahlbohm.github.io/faster
 
 We thank the authors of the following works, whose ideas and/or open-source implementations form the foundation of this project:
 - Mai et al. [_EVER: Exact Volumetric Ellipsoid Rendering for Real-time View Synthesis._](https://half-potato.gitlab.io/ever/) ICCV 2025.
-- Condor et al. [_Don't Splat your Gaussians: Volumetric Ray-Traced Primitives for Modeling and Rendering Scattering and Emissive Media._](https://arcanous98.github.io/projectPages/gaussianVolumes) SIGGRAPH 2025.
+- Condor et al. [_Don't Splat your Gaussians: Volumetric Ray-Traced Primitives for Modeling and Rendering Scattering and Emissive Media._](https://arcanous98.github.io/projectPages/gaussianVolumes) TOG 2025.
 - Hahlbohm et al. [_Efficient Perspective-Correct 3D Gaussian Splatting Using Hybrid Transparency._](https://fhahlbohm.github.io/htgs/) Eurographics 2025.
 - Steiner et al. [_AAA-Gaussians: Anti-Aliased and Artifact-Free 3D Gaussian Rendering._](https://derthomy.github.io/AAA-Gaussians/) ICCV 2025.
 - Hofer et al. [_Efficient Confidence-Aware Densification for 3DGS._](https://arxiv.org/abs/2610.13541) arXiv 2026.
