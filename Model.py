@@ -471,7 +471,8 @@ class Gaussians(torch.nn.Module):
             confidence_ranks = torch.empty_like(grads).scatter_(0, self._confidences[alive_indices, 0].argsort(), normalized_ranks)
             confidence_weight = min(iteration / 5_000, 1.0)
             weights = grad_ranks * ((1.0 - confidence_weight) + confidence_weight * (1.2 - confidence_ranks))
-            faint_or_pending = (self.opacities[alive_indices, 0] <= min_opacity) | (self._color_init_iterations[alive_indices] >= 0)
+            opacities = self.opacities.flatten()
+            faint_or_pending = (opacities[alive_indices] <= min_opacity) | (self._color_init_iterations[alive_indices] >= 0)
             weights[faint_or_pending] = 0.0
             if weights.sum() <= 0.0:
                 weights = torch.ones_like(weights)
@@ -486,15 +487,15 @@ class Gaussians(torch.nn.Module):
             _, inverse, counts_per_unique = sampled_indices.unique(sorted=False, return_inverse=True, return_counts=True)
             counts = counts_per_unique[inverse] + 1  # +1 for the original Gaussian
             adjusted_opacities, adjusted_scales = relocation_adjustment(
-                self.opacities[sampled_indices],
-                self.scales[sampled_indices],
+                opacities[sampled_indices],
+                self._scales[sampled_indices].exp(),
                 counts,
             )
             adjusted_opacities = adjusted_opacities.clamp(min_opacity, 1.0 - torch.finfo(torch.float32).eps).logit()
 
             # sample the positions of the copies within the adjusted Gaussians
-            rotations = quaternion_to_rotation_matrix(self.rotations[sampled_indices], normalize=False)
-            new_means = self._means[sampled_indices] + (rotations @ torch.normal(0.0, adjusted_scales)[..., None])[..., 0]
+            offsets = (quaternion_to_rotation_matrix(self._rotations[sampled_indices]) @ (adjusted_scales * torch.randn_like(adjusted_scales))[..., None])[..., 0]
+            new_means = self._means[sampled_indices] + offsets
             adjusted_scales = adjusted_scales.log()
 
             # update existing sampled Gaussians
@@ -527,8 +528,7 @@ class Gaussians(torch.nn.Module):
             self.appearance.reset_optimizer_state(sampled_indices)
 
             # exempt sampled Gaussians and their copies from the next relocation
-            self._relocation_scores[dead_indices] = float('inf')
-            self._relocation_scores[sampled_indices] = float('inf')
+            self._relocation_scores[torch.cat([sampled_indices, dead_indices])] = float('inf')
             self._relocation_scores = torch.cat([self._relocation_scores, torch.full((n_added_gaussians,), float('inf'), dtype=torch.float32, device='cuda')])
             # relocated Gaussians await color initialization, added ones get a single attempt
             self._color_init_iterations[dead_indices] = iteration
