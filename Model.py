@@ -495,8 +495,8 @@ class Ellipsoids(torch.nn.Module):
 
     def _spatial_axis_lengths(self, indices: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Returns the 4d rotations (M, 4, 4), scales (M, 4), and the spatial extent of every axis (M, 4) of the given primitives."""
-        rotations = build_4d_rotation(self.left_isoclinic_rotations[indices], self.right_isoclinic_rotations[indices])
-        scales = self.scales[indices]
+        rotations = build_4d_rotation(self._left_isoclinic_rotations[indices], self._right_isoclinic_rotations[indices])
+        scales = torch.cat([self._spatial_scales[indices], self._temporal_scales[indices]], dim=1).exp()
         return rotations, scales, scales * rotations[:, :3, :].norm(dim=1)
 
     def _is_elongated(self, indices: torch.Tensor) -> torch.Tensor:
@@ -692,7 +692,8 @@ class Ellipsoids(torch.nn.Module):
             adjusted_opacities = adjusted_opacities.clamp_min(raw_opacity_threshold)
 
             # sample the spatial means of the copies within the equivalent Gaussians at their own time
-            RS = build_4d_rotation(self.left_isoclinic_rotations[sampled_indices], self.right_isoclinic_rotations[sampled_indices]) * (self.scales[sampled_indices] / TRUNCATION_SIGMA_3DGS)[:, None, :]
+            scales = torch.cat([self._spatial_scales[sampled_indices], self._temporal_scales[sampled_indices]], dim=1).exp() / TRUNCATION_SIGMA_3DGS
+            RS = build_4d_rotation(self._left_isoclinic_rotations[sampled_indices], self._right_isoclinic_rotations[sampled_indices]) * scales[:, None, :]
             RS_spatial, rs_temporal = RS[:, :3, :], RS[:, 3:, :]
             conditional_factor = RS_spatial - (RS_spatial @ rs_temporal.transpose(-2, -1)) @ rs_temporal / rs_temporal.square().sum(dim=-1, keepdim=True).clamp_min(1e-12)
             new_spatial_means = self._spatial_means[sampled_indices] + (conditional_factor @ torch.randn((n_sampled, 4, 1), device='cuda'))[..., 0]
