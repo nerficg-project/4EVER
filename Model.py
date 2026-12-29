@@ -605,7 +605,8 @@ class Gaussians(torch.nn.Module):
             confidence_ranks = torch.empty_like(grads).scatter_(0, self._confidences[alive_indices, 0].argsort(), normalized_ranks)
             confidence_weight = min(iteration / 5_000, 1.0)
             weights = grad_ranks * ((1.0 - confidence_weight) + confidence_weight * (1.2 - confidence_ranks))
-            faint_or_pending = (self.opacities[alive_indices, 0] <= min_opacity) | (self._color_init_iterations[alive_indices] >= 0)
+            opacities = self.opacities.flatten()
+            faint_or_pending = (opacities[alive_indices] <= min_opacity) | (self._color_init_iterations[alive_indices] >= 0)
             weights[faint_or_pending] = 0.0
             if weights.sum() <= 0.0:
                 weights = torch.ones_like(weights)
@@ -620,15 +621,15 @@ class Gaussians(torch.nn.Module):
             _, inverse, counts_per_unique = sampled_indices.unique(sorted=False, return_inverse=True, return_counts=True)
             counts = counts_per_unique[inverse] + 1  # +1 for the original Gaussian
             adjusted_opacities, adjusted_spatial_scales = relocation_adjustment(
-                self.opacities[sampled_indices],
-                self.spatial_scales[sampled_indices],
+                opacities[sampled_indices],
+                self._spatial_scales[sampled_indices].exp(),
                 counts,
             )
             adjusted_opacities = adjusted_opacities.clamp(min_opacity, 1.0 - torch.finfo(torch.float32).eps).logit()
 
             # sample the spatial means of the copies within the adjusted Gaussians at their own time
-            RS = build_4d_rotation(self.left_isoclinic_rotations[sampled_indices], self.right_isoclinic_rotations[sampled_indices]) \
-                * torch.cat([adjusted_spatial_scales, self.temporal_scales[sampled_indices]], dim=1)[:, None, :]  # cov4d = RS @ RS^T
+            RS = build_4d_rotation(self._left_isoclinic_rotations[sampled_indices], self._right_isoclinic_rotations[sampled_indices]) \
+                * torch.cat([adjusted_spatial_scales, self._temporal_scales[sampled_indices].exp()], dim=1)[:, None, :]  # cov4d = RS @ RS^T
             RS_spatial, rs_temporal = RS[:, :3, :], RS[:, 3:, :]
             conditional_factor = RS_spatial - (RS_spatial @ rs_temporal.transpose(-2, -1)) @ rs_temporal / rs_temporal.square().sum(dim=-1, keepdim=True).clamp_min(1e-12)
             new_spatial_means = self._spatial_means[sampled_indices] + (conditional_factor @ torch.randn((n_sampled, 4, 1), device='cuda'))[..., 0]
