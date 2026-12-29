@@ -402,10 +402,10 @@ class Ellipsoids(torch.nn.Module):
         counts = counts_per_unique[inverse] + 1  # +1 for the original primitive
         tiled = self._is_elongated(sampled_indices)
         sampled_indices, copy_indices, ranks, counts = sampled_indices[tiled], copy_indices[tiled], ranks[tiled], counts[tiled].float()
-        scales = self.scales[sampled_indices]
+        scales = self._scales[sampled_indices].exp()
         axis = scales.argmax(dim=1)
         length = scales.amax(dim=1)
-        directions = quaternion_to_rotation_matrix(self.rotations[sampled_indices], normalize=False).gather(2, axis[:, None, None].expand(-1, 3, 1))[..., 0]
+        directions = quaternion_to_rotation_matrix(self._rotations[sampled_indices]).gather(2, axis[:, None, None].expand(-1, 3, 1))[..., 0]
         means = self._means[sampled_indices]
         # place the sampled primitive and its copies evenly along the longest axis, scale them down to the local cross-section
         for indices, members in ((sampled_indices, torch.zeros_like(counts)), (copy_indices, ranks + 1.0)):
@@ -554,8 +554,9 @@ class Ellipsoids(torch.nn.Module):
             adjusted_opacities = adjusted_opacities.clamp_min(raw_opacity_threshold)
 
             # sample the positions of the copies within the equivalent Gaussians
-            rotations = quaternion_to_rotation_matrix(self.rotations[sampled_indices], normalize=False)
-            new_means = self._means[sampled_indices] + (rotations @ torch.normal(0.0, self.scales[sampled_indices] / TRUNCATION_SIGMA_3DGS)[..., None])[..., 0]
+            scales = self._scales[sampled_indices].exp() / TRUNCATION_SIGMA_3DGS
+            offsets = (quaternion_to_rotation_matrix(self._rotations[sampled_indices]) @ (scales * torch.randn_like(scales))[..., None])[..., 0]
+            new_means = self._means[sampled_indices] + offsets
 
             # update existing sampled primitives
             self._opacities[sampled_indices] = adjusted_opacities
@@ -590,8 +591,7 @@ class Ellipsoids(torch.nn.Module):
             self.appearance.reset_optimizer_state(sampled_indices)
 
             # exempt sampled primitives and their copies from the next relocation
-            self._relocation_scores[dead_indices] = float('inf')
-            self._relocation_scores[sampled_indices] = float('inf')
+            self._relocation_scores[torch.cat([sampled_indices, dead_indices])] = float('inf')
             self._relocation_scores = torch.cat([self._relocation_scores, torch.full((n_added_primitives,), float('inf'), dtype=torch.float32, device='cuda')])
             # relocated primitives await color initialization, added ones get a single attempt
             self._color_init_iterations[dead_indices] = iteration
